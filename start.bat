@@ -22,7 +22,7 @@ start "SideQuest Front-end" cmd /k "cd /d "%FRONTEND_DIR%" && npm run dev"
 
 echo.
 echo Attendo qualche secondo e apro il browser...
-timeout /t 8 /nobreak >nul
+timeout /t 16 /nobreak >nul
 start http://localhost:5173
 
 echo.
