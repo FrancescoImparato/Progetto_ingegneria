@@ -1,6 +1,6 @@
 // src/pages/AuthPages.jsx
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/Client';
 import { useAuth } from '../context/AuthContext';
 
@@ -34,6 +34,9 @@ export function LoginPage() {
         <button type="submit" className="btn-primary">Accedi</button>
       </form>
       <p className="muted" style={{ marginTop: '12px' }}>
+        Non hai ancora un account? <Link to="/register">Registrati qui</Link>
+      </p>
+      <p className="muted">
         Demo: <code>mario@sidequest.it</code> / <code>Mario123!</code> oppure <code>admin@sidequest.it</code> / <code>Admin123!</code>
       </p>
     </div>
@@ -72,6 +75,9 @@ export function RegisterPage() {
         <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
         <button type="submit" className="btn-primary">Crea Account</button>
       </form>
+      <p className="muted" style={{ marginTop: '12px' }}>
+        Hai già un account? <Link to="/login">Accedi qui</Link>
+      </p>
     </div>
   );
 }
