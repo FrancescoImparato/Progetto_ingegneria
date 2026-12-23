@@ -3,17 +3,34 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import api from '../api/Client';
 
+import {
+  coordinatesForRequest,
+  missionIcon,
+  validCoordinates
+} from '../missionLocation';
+
+const INITIAL_CENTER = [40.8359, 14.2488];
+
 function LocationPicker({ position, onChange }) {
   useMapEvents({
     click(e) {
-      onChange(e.latlng.lat, e.latlng.lng);
+      const { lat, lng } = e.latlng.wrap();
+      onChange([lat, lng]);
     },
   });
-  return position ? <Marker position={position} /> : null;
+
+  return position
+    ? <Marker icon={missionIcon} position={position} />
+    : null;
 }
 
 export default function CreateMissionPage() {
-  const { id } = useParams(); // se presente, siamo in modalità modifica
+  const { id } = useParams();
+
+  return <MissionForm key={id ?? 'new'} id={id} />;
+}
+
+function MissionForm({ id }) {
   const navigate = useNavigate();
 
   const [title, setTitle] = useState('');
@@ -24,8 +41,8 @@ export default function CreateMissionPage() {
   const [points, setPoints] = useState(100);
   const [participationConditions, setParticipationConditions] = useState('');
   const [locationName, setLocationName] = useState('');
-  const [latitude, setLatitude] = useState(40.8359);
-  const [longitude, setLongitude] = useState(14.2488);
+  const [position, setPosition] = useState(null);
+  const [loaded, setLoaded] = useState(!id);
   const [publishImmediately, setPublishImmediately] = useState(true);
   const [objectives, setObjectives] = useState([
     { title: '', description: '', requiresProof: false },
@@ -33,29 +50,51 @@ export default function CreateMissionPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!id) return;
-    api.get(`/missions/${id}`).then((res) => {
-      const m = res.data;
-      setTitle(m.title);
-      setDescription(m.description);
-      setCategory(m.category);
-      setType(m.type);
-      setDurationMinutes(m.durationMinutes || 20);
-      setPoints(m.points);
-      setParticipationConditions(m.participationConditions || '');
-      setLocationName(m.locationName || '');
-      if (m.latitude != null) setLatitude(m.latitude);
-      if (m.longitude != null) setLongitude(m.longitude);
-      setPublishImmediately(m.status === 'PUBLISHED');
-      if (m.objectives?.length > 0) {
-        setObjectives(m.objectives.map((o) => ({
-          title: o.title,
-          description: o.description || '',
-          requiresProof: o.requiresProof,
-        })));
-      }
-    }).catch((err) => setError(err.response?.data?.error || 'Impossibile caricare la missione'));
-  }, [id]);
+  if (!id) return;
+
+  let active = true;
+
+  api.get(`/missions/${id}`).then((res) => {
+    if (!active) return;
+
+    const m = res.data;
+
+    setTitle(m.title);
+    setDescription(m.description);
+    setCategory(m.category);
+    setType(m.type);
+    setDurationMinutes(m.durationMinutes || 20);
+    setPoints(m.points);
+    setParticipationConditions(m.participationConditions || '');
+    setLocationName(m.locationName || '');
+
+    if (m.latitude != null || m.longitude != null) {
+      setPosition([m.latitude, m.longitude]);
+    }
+
+    setLoaded(true);
+    setPublishImmediately(m.status === 'PUBLISHED');
+
+    if (m.objectives?.length > 0) {
+      setObjectives(m.objectives.map((o) => ({
+        title: o.title,
+        description: o.description || '',
+        requiresProof: o.requiresProof,
+      })));
+    }
+  }).catch((err) => {
+    if (active) {
+      setError(
+        err.response?.data?.error ||
+        'Impossibile caricare la missione'
+      );
+    }
+  });
+
+  return () => {
+    active = false;
+  };
+}, [id]);
 
   const updateObj = (idx, field, value) => {
     const copy = [...objectives];
@@ -72,23 +111,30 @@ export default function CreateMissionPage() {
     setObjectives(objectives.filter((_, i) => i !== idx));
   };
 
+  const invalid =
+  position !== null && !validCoordinates(...position);
+
   const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
+  e.preventDefault();
+
+  if (invalid) return;
+
+  setError('');
     const payload = {
-      title,
-      description,
-      category,
-      type,
-      durationMinutes: type === 'SECRET_TIMED' ? Number(durationMinutes) : null,
-      points: Number(points),
-      participationConditions,
-      latitude: Number(latitude),
-      longitude: Number(longitude),
-      locationName,
-      publishImmediately,
-      objectives,
-    };
+  title,
+  description,
+  category,
+  type,
+  durationMinutes: type === 'SECRET_TIMED'
+    ? Number(durationMinutes)
+    : null,
+  points: Number(points),
+  participationConditions,
+  ...coordinatesForRequest(position),
+  locationName,
+  publishImmediately,
+  objectives,
+  };
 
     try {
       if (id) {
@@ -101,6 +147,13 @@ export default function CreateMissionPage() {
       setError(err.response?.data?.error || 'Errore durante il salvataggio');
     }
   };
+  if (!loaded) {
+  return (
+    <div className="page" role="status">
+      {error || 'Caricamento missione…'}
+    </div>
+  );
+}
 
   return (
     <div className="page">
@@ -150,18 +203,55 @@ export default function CreateMissionPage() {
         <label>Condizioni di partecipazione (opzionale)</label>
         <input value={participationConditions} onChange={(e) => setParticipationConditions(e.target.value)} />
 
-        <label>Nome del luogo</label>
-        <input placeholder="Es. Piazza Bellini, Napoli" value={locationName} onChange={(e) => setLocationName(e.target.value)} />
+        <label>Nome del luogo (facoltativo)</label>
 
-        <label>Clicca sulla mappa per scegliere le coordinate ({latitude.toFixed(4)}, {longitude.toFixed(4)})</label>
-        <MapContainer center={[latitude, longitude]} zoom={13} style={{ height: '250px', width: '100%', borderRadius: '8px' }}>
+        <input
+          placeholder="Es. Piazza Bellini, Napoli"
+          value={locationName}
+          onChange={(e) => setLocationName(e.target.value)}
+        />
+
+        <strong>Posizione sulla mappa (facoltativa)</strong>
+
+        <span>
+          Clicca sulla mappa per scegliere o spostare il punto.
+        </span>
+
+        <div aria-live="polite">
+          {invalid
+            ? 'Coordinate non valide. Scegli un altro punto o rimuovi la posizione.'
+            : position
+              ? `Coordinate: ${position[0].toFixed(4)}, ${position[1].toFixed(4)}`
+              : 'Nessuna posizione selezionata'}
+        </div>
+
+        {position && (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setPosition(null)}
+          >
+            Rimuovi posizione
+          </button>
+        )}
+
+        <MapContainer
+          center={invalid || !position ? INITIAL_CENTER : position}
+          zoom={13}
+          style={{
+            height: '250px',
+            width: '100%',
+            borderRadius: '8px'
+          }}
+        >
           <TileLayer
             attribution='&copy; OpenStreetMap contributors'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
+
           <LocationPicker
-            position={[latitude, longitude]}
-            onChange={(lat, lng) => { setLatitude(lat); setLongitude(lng); }}
+            position={invalid ? null : position}
+            onChange={setPosition}
           />
         </MapContainer>
 
@@ -206,7 +296,7 @@ export default function CreateMissionPage() {
           Pubblica subito sulla piattaforma
         </label>
 
-        <button type="submit" className="btn-primary">{id ? 'Salva modifiche' : 'Crea Missione'}</button>
+        <button type="submit" disabled={invalid} className="btn-primary">{id ? 'Salva modifiche' : 'Crea Missione'}</button>
       </form>
     </div>
   );

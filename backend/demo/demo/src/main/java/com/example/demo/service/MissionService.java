@@ -31,6 +31,7 @@ public class MissionService {
     public MissionResponse createMission(String userEmail, CreateMissionRequest req) {
         User author = findUserByEmail(userEmail);
         validateMissionType(req.type(), req.durationMinutes());
+        validateCoordinates(req.latitude(), req.longitude());
 
         Mission mission = new Mission(
             req.title().trim(),
@@ -76,6 +77,7 @@ public class MissionService {
         // Nota: nel Blocco 3 aggiungeremo qui il controllo "nessun partecipante ha già iniziato la missione"
 
         validateMissionType(req.type(), req.durationMinutes());
+        validateCoordinates(req.latitude(), req.longitude());
         mission.updateDetails(
             req.title().trim(), req.description().trim(), req.category(),
             req.type(), req.durationMinutes(), req.points(),
@@ -154,6 +156,37 @@ public class MissionService {
             throw new BusinessException("Le missioni segrete a tempo richiedono una durata in minuti", HttpStatus.BAD_REQUEST);
         }
     }
+    private void validateCoordinates(Double latitude, Double longitude) {
+
+    // La posizione geografica è facoltativa
+    if (latitude == null && longitude == null) {
+        return;
+    }
+
+    // Le coordinate devono essere fornite insieme
+    if (latitude == null || longitude == null) {
+        throw new BusinessException(
+            "Latitudine e longitudine devono essere specificate insieme",
+            HttpStatus.BAD_REQUEST
+        );
+    }
+
+    // Validazione della latitudine
+    if (!Double.isFinite(latitude) || latitude < -90 || latitude > 90) {
+        throw new BusinessException(
+            "La latitudine deve essere compresa tra -90 e 90",
+            HttpStatus.BAD_REQUEST
+        );
+    }
+
+    // Validazione della longitudine
+    if (!Double.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        throw new BusinessException(
+            "La longitudine deve essere compresa tra -180 e 180",
+            HttpStatus.BAD_REQUEST
+        );
+    }
+}
 
     private User findUserByEmail(String email) {
         return userRepository.findByEmail(email)
