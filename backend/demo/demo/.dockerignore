@@ -1,0 +1,30 @@
+# Maven
+target/
+.mvn/
+mvnw
+mvnw.cmd
+
+# Database locale H2
+data/
+*.mv.db
+*.trace.db
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Git
+.git/
+.gitignore
+
+# Configurazioni locali
+.env
+.env.*
+
+# Log
+*.log
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
