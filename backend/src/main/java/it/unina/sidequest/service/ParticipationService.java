@@ -102,22 +102,6 @@ public class ParticipationService {
         if (p.getStatus() != ParticipationStatus.IN_PROGRESS) {
             throw new BusinessException("La missione non è più in corso", HttpStatus.CONFLICT);
         }
-        if (p.getStatus() == ParticipationStatus.COMPLETED) {
-            notificationService.notify(
-                user,
-                NotificationType.MISSION_COMPLETED,
-                "Missione '" + p.getMission().getTitle() + "' completata! Punti ottenuti: " + p.getScoreAwarded(),
-                p.getId()
-            );
-        }
-        if (p.getStatus() == ParticipationStatus.PENDING_VERIFICATION) {
-            notificationService.notify(
-                p.getMission().getAuthor(),
-                NotificationType.PROOF_SUBMITTED,
-                user.getNickname() + " ha inviato delle prove da verificare per '" + p.getMission().getTitle() + "'.",
-                p.getId()
-            );
-        }
 
         ObjectiveProgress progress = p.getProgresses().stream()
             .filter(op -> op.getObjective().getId().equals(objectiveId))
@@ -134,8 +118,7 @@ public class ParticipationService {
         }
 
         progress.submit(text, img, now);
-        p.evaluateOutcome(now);
-        participationRepository.save(p);
+        evaluateAndNotify(p, now);
         return ParticipationResponse.from(p, now);
     }
 
@@ -204,8 +187,7 @@ public class ParticipationService {
 
         Instant now = Instant.now();
         progress.verify(req.approved(), req.note(), now);
-        p.evaluateOutcome(now);
-        participationRepository.save(p);
+        evaluateAndNotify(p, now);
         notificationService.notify(
             p.getUser(),
             NotificationType.PROOF_VERIFIED,
@@ -215,6 +197,32 @@ public class ParticipationService {
             p.getId()
         );
         return ParticipationResponse.from(p, now);
+    }
+
+    private void evaluateAndNotify(Participation p, Instant now) {
+        ParticipationStatus previous = p.getStatus();
+        p.evaluateOutcome(now);
+        participationRepository.save(p);
+        if (previous == p.getStatus()) {
+            return;
+        }
+
+        if (p.getStatus() == ParticipationStatus.COMPLETED) {
+            notificationService.notify(
+                p.getUser(),
+                NotificationType.MISSION_COMPLETED,
+                "Missione '" + p.getMission().getTitle() + "' completata! Punti ottenuti: " + p.getScoreAwarded(),
+                p.getId()
+            );
+        }
+        if (p.getStatus() == ParticipationStatus.PENDING_VERIFICATION) {
+            notificationService.notify(
+                p.getMission().getAuthor(),
+                NotificationType.PROOF_SUBMITTED,
+                p.getUser().getNickname() + " ha inviato delle prove da verificare per '" + p.getMission().getTitle() + "'.",
+                p.getId()
+            );
+        }
     }
 
     private User findUser(String email) {
