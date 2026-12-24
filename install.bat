@@ -2,41 +2,104 @@
 title SideQuest - Installazione
 setlocal
 
-set "ROOT_DIR=%~dp0"
-if exist "%ROOT_DIR%backend\mvnw.cmd" (
-    set "BACKEND_DIR=%ROOT_DIR%backend"
+cd /d "%~dp0"
+
+echo ==========================================
+echo          SIDEQUEST - INSTALLAZIONE
+echo ==========================================
+echo.
+
+echo [1/5] Verifica installazione Docker...
+
+where docker >nul 2>&1
+
+if errorlevel 1 (
+    echo ERRORE: Docker non installato.
+    echo Installare Docker Desktop.
+    pause
+    exit /b 1
+)
+
+docker info >nul 2>&1
+
+if errorlevel 1 (
+    echo ERRORE: Docker non avviato.
+    echo Avviare Docker Desktop e riprovare.
+    pause
+    exit /b 1
+)
+
+echo Docker disponibile.
+echo.
+
+echo [2/5] Verifica Docker Compose...
+
+docker compose version >nul 2>&1
+
+if errorlevel 1 (
+    echo ERRORE: Docker Compose non disponibile.
+    pause
+    exit /b 1
+)
+
+echo Docker Compose disponibile.
+echo.
+
+echo [3/5] Configurazione ambiente...
+
+if exist ".env" (
+    echo Configurazione esistente preservata.
 ) else (
-    set "BACKEND_DIR=%ROOT_DIR%backend\demo\demo"
-)
-set "FRONTEND_DIR=%ROOT_DIR%frontend"
+    echo Generazione credenziali...
 
-echo ==========================================
-echo   SideQuest - Installazione dipendenze
-echo ==========================================
+    powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $rng=[Security.Cryptography.RandomNumberGenerator]::Create(); $p=New-Object byte[] 32; $k=New-Object byte[] 64; $rng.GetBytes($p); $rng.GetBytes($k); $lines=@('POSTGRES_DB=sidequest','POSTGRES_USER=sidequest_user',('POSTGRES_PASSWORD='+[Convert]::ToBase64String($p)),('JWT_SECRET='+[Convert]::ToBase64String($k))); [IO.File]::WriteAllLines((Join-Path $PWD '.env'),$lines,[Text.UTF8Encoding]::new($false))"
+
+    if errorlevel 1 (
+        echo ERRORE: Generazione credenziali fallita.
+        pause
+        exit /b 1
+    )
+
+    echo Configurazione creata correttamente.
+)
 
 echo.
-echo [1/2] Verifica e compilazione Back-end (Maven)...
-cd /d "%BACKEND_DIR%"
-call mvnw.cmd clean test-compile
+echo [4/5] Validazione configurazione...
+
+docker compose config --quiet
+
 if errorlevel 1 (
-    echo [ERRORE] Compilazione Back-end fallita!
+    echo ERRORE: Configurazione Docker non valida.
     pause
     exit /b 1
 )
 
 echo.
-echo [2/2] Installazione dipendenze Front-end (npm)...
-cd /d "%FRONTEND_DIR%"
-call npm install
+echo [5/5] Preparazione immagini Docker...
+
+docker compose pull db
+
 if errorlevel 1 (
-    echo [ERRORE] Installazione Front-end fallita!
+    echo ERRORE: Download PostgreSQL fallito.
+    pause
+    exit /b 1
+)
+
+docker compose build
+
+if errorlevel 1 (
+    echo ERRORE: Compilazione immagini fallita.
     pause
     exit /b 1
 )
 
 echo.
 echo ==========================================
-echo   Installazione completata con successo!
-echo   Ora puoi avviare il progetto con start.bat
+echo       INSTALLAZIONE COMPLETATA
 echo ==========================================
+echo.
+echo Eseguire start.bat per avviare SideQuest.
+echo.
+
 pause
+endlocal
