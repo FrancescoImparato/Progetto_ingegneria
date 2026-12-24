@@ -1,12 +1,72 @@
-**/target/
-**/.mvn/
+# ==========================================
+# SideQuest
+# ==========================================
+
+# Java e Maven
+target/
+build/
 *.class
+*.jar
+*.war
+HELP.md
+
+# Maven Wrapper
+!**/.mvn/wrapper/maven-wrapper.jar
+
+# Node.js e React
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.local
+
+# Database locali
+*.mv.db
+*.trace.db
+
+# Configurazioni e credenziali
+.env
+.env.*
+!.env.example
+
+# Log
+logs/
 *.log
-**/data/
-**/node_modules/
-**/dist/
-**/.env
-**/.idea/
-**/*.iml
-**/.vscode/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Visual Studio Code
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Eclipse e Spring Tool Suite
+.apt_generated/
+.classpath
+.factorypath
+.project
+.settings/
+.springBeans
+.sts4-cache/
+
+# NetBeans
+nbproject/private/
+nbbuild/
+nbdist/
+.nb-gradle/
+
+# Sistema operativo
 .DS_Store
+Thumbs.db
