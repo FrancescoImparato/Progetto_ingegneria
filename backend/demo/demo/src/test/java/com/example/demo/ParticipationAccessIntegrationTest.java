@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -20,12 +21,9 @@ import java.net.http.HttpResponse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @SpringBootTest(
-    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {
-        "spring.datasource.url=jdbc:h2:mem:participation_test",
-        "spring.jpa.hibernate.ddl-auto=create-drop"
-    }
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
 )
+@Import(TestcontainersConfiguration.class)
 class ParticipationAccessIntegrationTest {
 
     @LocalServerPort

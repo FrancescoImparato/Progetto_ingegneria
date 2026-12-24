@@ -15,8 +15,9 @@ RUN mvn -B dependency:go-offline
 # Copia codice sorgente
 COPY src ./src
 
-# Compilazione ed esecuzione dei test
-RUN mvn -B clean package
+# Compilazione applicazione
+# I test con Testcontainers vengono eseguiti separatamente
+RUN mvn -B clean package -DskipTests
 
 
 # ==========================================

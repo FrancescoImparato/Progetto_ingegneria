@@ -2,13 +2,10 @@ package com.example.demo;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 
-@SpringBootTest(
-    properties = {
-        "spring.datasource.url=jdbc:h2:mem:context_test",
-        "spring.jpa.hibernate.ddl-auto=create-drop"
-    }
-)
+@SpringBootTest
+@Import(TestcontainersConfiguration.class)
 class DemoApplicationTests {
 
     @Test
