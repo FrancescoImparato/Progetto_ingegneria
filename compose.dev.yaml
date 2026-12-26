@@ -1,0 +1,57 @@
+# ==========================================
+# SideQuest - Ambiente di sviluppo
+# ==========================================
+
+services:
+
+  backend:
+    develop:
+      watch:
+
+        # Ricompilazione dopo modifiche al codice Java
+        - action: rebuild
+          path: ./backend/src/main
+
+        # Ricompilazione dopo modifiche alle dipendenze
+        - action: rebuild
+          path: ./backend/pom.xml
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: build
+
+    command: npm run dev -- --host 0.0.0.0 --port 80 --strictPort
+
+    environment:
+      VITE_PROXY_TARGET: http://backend:8080
+
+    develop:
+      watch:
+
+        # Sincronizzazione del codice React
+        - action: sync
+          path: ./frontend/src
+          target: /app/src
+
+        # Sincronizzazione delle risorse pubbliche
+        - action: sync
+          path: ./frontend/public
+          target: /app/public
+
+        # Sincronizzazione della pagina principale
+        - action: sync
+          path: ./frontend/index.html
+          target: /app/index.html
+
+        # Ricostruzione delle dipendenze
+        - action: rebuild
+          path: ./frontend/package.json
+
+        - action: rebuild
+          path: ./frontend/package-lock.json
+
+        # Ricostruzione della configurazione Vite
+        - action: rebuild
+          path: ./frontend/vite.config.js
