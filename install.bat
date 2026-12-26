@@ -46,21 +46,16 @@ echo Docker Compose disponibile.
 echo.
 
 echo [3/5] Configurazione ambiente...
+echo.
 
-if exist ".env" (
-    echo Configurazione esistente preservata.
-) else (
-    echo Generazione credenziali...
+powershell -NoProfile -File "%~dp0scripts\setup-env.ps1"
 
-    powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $rng=[Security.Cryptography.RandomNumberGenerator]::Create(); $p=New-Object byte[] 32; $k=New-Object byte[] 64; $rng.GetBytes($p); $rng.GetBytes($k); $lines=@('POSTGRES_DB=sidequest','POSTGRES_USER=sidequest_user',('POSTGRES_PASSWORD='+[Convert]::ToBase64String($p)),('JWT_SECRET='+[Convert]::ToBase64String($k))); [IO.File]::WriteAllLines((Join-Path $PWD '.env'),$lines,[Text.UTF8Encoding]::new($false))"
-
-    if errorlevel 1 (
-        echo ERRORE: Generazione credenziali fallita.
-        pause
-        exit /b 1
-    )
-
-    echo Configurazione creata correttamente.
+if errorlevel 1 (
+    echo.
+    echo ERRORE: Configurazione ambiente fallita.
+    echo Verificare il file .env e il database esistente.
+    pause
+    exit /b 1
 )
 
 echo.
@@ -92,6 +87,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+
 
 echo.
 echo ==========================================
