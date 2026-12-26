@@ -1,0 +1,342 @@
+package it.unina.sidequest;
+
+import it.unina.sidequest.dto.NotificationResponse;
+import it.unina.sidequest.exception.BusinessException;
+import it.unina.sidequest.model.*;
+import it.unina.sidequest.repository.MissionRepository;
+import it.unina.sidequest.repository.ParticipationRepository;
+import it.unina.sidequest.repository.UserRepository;
+import it.unina.sidequest.security.JwtService;
+import it.unina.sidequest.service.NotificationService;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static it.unina.sidequest.model.NotificationType.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestcontainersConfiguration.class)
+class ParticipationReliabilityIntegrationTest {
+    @LocalServerPort private int port;
+    @Autowired private UserRepository users;
+    @Autowired private MissionRepository missions;
+    @Autowired private ParticipationRepository participations;
+    @Autowired private NotificationService notifications;
+    @Autowired private JwtService jwt;
+    @Autowired private JdbcTemplate sql;
+
+    private static final HttpClient CLIENT = HttpClient.newHttpClient();
+    private User author;
+    private User player;
+    private Long id;
+    private String proof;
+    private String task;
+
+    @BeforeEach
+    void setUp() {
+        author = createUser(Role.USER);
+        player = createUser(Role.USER);
+    }
+
+    private User createUser(Role role) {
+        String name = UUID.randomUUID().toString().substring(0, 12);
+        return users.save(new User(name + "@example.test", UUID.randomUUID().toString(), name, role));
+    }
+
+    private void start(Instant acceptedAt) {
+        start(acceptedAt, false);
+    }
+
+    private void start(Instant acceptedAt, boolean secondRequiresProof) {
+        Mission mission = new Mission("Enigma", "Due obiettivi", MissionCategory.ENIGMA,
+                MissionType.SECRET_TIMED, 20, 100, null, null, null, null, author);
+        mission.addObjective("Indizio", "Invia la soluzione", 1, true);
+        mission.addObjective("Arrivo", "Raggiungi la meta", 2, secondRequiresProof);
+        mission.publish();
+        missions.saveAndFlush(mission);
+        id = participations.saveAndFlush(new Participation(player, mission, acceptedAt)).getId();
+        proof = "/objectives/" + mission.getObjectives().get(0).getId();
+        task = "/objectives/" + mission.getObjectives().get(1).getId();
+    }
+
+    private void post(User user, String path, String json, int expected) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/participations/" + id + path))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json));
+        if (user != null) {
+            request.header("Authorization", "Bearer " + jwt.generateToken(user));
+        }
+        var response = CLIENT.send(request.build(), HttpResponse.BodyHandlers.discarding());
+        assertEquals(expected, response.statusCode(), path);
+    }
+
+    // Nessuna transazione sul test. La SELECT osserva il commit del servizio dopo la richiesta HTTP senza ricalcolare la scadenza.
+    private void assertState(ParticipationStatus expected, int completed) {
+        assertEquals(expected.name(), sql.queryForObject(
+                "select status from participations where id = ?", String.class, id));
+        assertEquals(completed, sql.queryForObject(
+                "select count(*) from objective_progress where participation_id = ? and completed", Integer.class, id));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"complete", "abandon"})
+    void lateRequestPersistsExpiration(String action) throws Exception {
+        start(Instant.now().minusSeconds(1260));
+        String path = action.equals("complete") ? proof + "/complete" : "/abandon";
+        post(player, path, "{\"proofText\":\"soluzione\"}", 409);
+        assertState(ParticipationStatus.EXPIRED, 0);
+        post(player, task + "/complete", "{}", 409);
+        post(player, "/abandon", "{}", 409);
+        assertState(ParticipationStatus.EXPIRED, 0);
+        assertNotifications(author);
+        if (action.equals("abandon")) {
+            assertNotifications(player, MISSION_EXPIRED);
+        } else {
+            assertNotifications(player);
+        }
+    }
+
+    private void submitProof() throws Exception {
+        post(player, proof + "/complete", "{\"proofText\":\"originale\"}", 200);
+    }
+
+    private void verify(User user, String objective, boolean approved, String note, int expected) throws Exception {
+        String body = """
+                {"approved": %s, "note": "%s"}
+                """.formatted(approved, note);
+        post(user, objective + "/verify", body, expected);
+    }
+
+    private List<Map<String, Object>> progressSnapshot() {
+        return sql.queryForList("""
+                select objective_id, completed, proof_text, proof_image_url, submitted_at,
+                       verification_status, verification_note, verified_at
+                from objective_progress where participation_id = ? order by objective_id
+                """, id);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void decisionCannotBeRepeatedOrReversed(boolean first, boolean second) throws Exception {
+        start(Instant.now());
+        submitProof();
+        verify(author, proof, first, "Prima", 200);
+        var original = progressSnapshot();
+        var messages = notifications.getAllForUser(player.getEmail());
+        assertEquals(1, messages.size());
+        verify(author, proof, second, "Seconda", 409);
+        assertEquals(original, progressSnapshot());
+        assertEquals(messages, notifications.getAllForUser(player.getEmail()));
+        assertTrue(notifications.getAllForUser(author.getEmail()).isEmpty());
+        assertState(ParticipationStatus.IN_PROGRESS, 1);
+    }
+
+    @Test
+    void automaticObjectiveCannotBeReviewed() throws Exception {
+        start(Instant.now());
+        post(player, task + "/complete", "{}", 200);
+        var original = progressSnapshot();
+        verify(author, task, false, "Rifiuto", 400);
+        assertEquals(original, progressSnapshot());
+        assertTrue(notifications.getAllForUser(player.getEmail()).isEmpty());
+    }
+
+    @Test
+    void missingSubmissionCannotBeReviewed() throws Exception {
+        start(Instant.now());
+        verify(author, proof, true, "Prematura", 400);
+        assertState(ParticipationStatus.IN_PROGRESS, 0);
+        assertTrue(notifications.getAllForUser(player.getEmail()).isEmpty());
+    }
+
+    // Caratterizzazione del comportamento attuale, da rivedere con la traccia sul reinvio.
+    @ParameterizedTest
+    @ValueSource(strings = {"automatic", "pending", "approved", "rejected"})
+    void characterizeResubmission(String scenario) throws Exception {
+        start(Instant.now());
+        boolean automatic = scenario.equals("automatic");
+        String path = (automatic ? task : proof) + "/complete";
+        post(player, path, "{\"proofText\":\"originale\"}", 200);
+        if (scenario.equals("approved") || scenario.equals("rejected")) {
+            verify(author, proof, scenario.equals("approved"), "Prima", 200);
+        }
+        post(player, path, "{\"proofText\":\"nuova\"}", 200);
+        assertState(ParticipationStatus.IN_PROGRESS, 1);
+        var row = sql.queryForMap("select proof_text, verification_status, verification_note, verified_at "
+                + "from objective_progress where participation_id = ? and completed", id);
+        assertEquals("nuova", row.get("proof_text"));
+        assertEquals(automatic ? "APPROVED" : "PENDING", row.get("verification_status"));
+        if (scenario.equals("approved") || scenario.equals("rejected")) {
+            assertEquals("Prima", row.get("verification_note"));
+            assertNotNull(row.get("verified_at"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void finalDecisionClosesParticipation(boolean approved) throws Exception {
+        start(Instant.now());
+        post(player, task + "/complete", "{}", 200);
+        assertState(ParticipationStatus.IN_PROGRESS, 1);
+        submitProof();
+        assertState(ParticipationStatus.PENDING_VERIFICATION, 2);
+        post(player, "/abandon", "{}", 409);
+        post(player, proof + "/complete", "{\"proofText\":\"nuova\"}", 409);
+        assertState(ParticipationStatus.PENDING_VERIFICATION, 2);
+        verify(author, proof, approved, "Esito", 200);
+        var status = approved ? ParticipationStatus.COMPLETED : ParticipationStatus.FAILED;
+        assertState(status, 2);
+        assertNotifications(author, PROOF_SUBMITTED);
+        if (approved) {
+            assertNotifications(player, PROOF_VERIFIED, MISSION_COMPLETED);
+        } else {
+            assertNotifications(player, PROOF_VERIFIED);
+        }
+        assertEquals(approved ? 100 : 0, sql.queryForObject(
+                "select score_awarded from participations where id = ? and completed_at is not null", Integer.class, id));
+        var original = progressSnapshot();
+        var messages = notifications.getAllForUser(player.getEmail());
+        post(player, proof + "/complete", "{\"proofText\":\"nuova\"}", 409);
+        post(player, "/abandon", "{}", 409);
+        verify(author, proof, !approved, "Cambio", 409);
+        assertEquals(original, progressSnapshot());
+        assertEquals(messages, notifications.getAllForUser(player.getEmail()));
+        assertState(status, 2);
+    }
+
+    @Test
+    void abandonmentBlocksFurtherWork() throws Exception {
+        start(Instant.now());
+        submitProof();
+        post(player, "/abandon", "{}", 200);
+        assertState(ParticipationStatus.ABANDONED, 1);
+        post(player, task + "/complete", "{}", 409);
+        verify(author, proof, true, "Tardiva", 409);
+        post(player, "/abandon", "{}", 409);
+        assertState(ParticipationStatus.ABANDONED, 1);
+        assertTrue(notifications.getAllForUser(player.getEmail()).isEmpty());
+        assertTrue(notifications.getAllForUser(author.getEmail()).isEmpty());
+    }
+
+    @Test
+    void onlyLastApprovalCompletesTwoPendingProofs() throws Exception {
+        start(Instant.now(), true);
+        submitProof();
+        post(player, task + "/complete", "{\"proofText\":\"seconda\"}", 200);
+        assertState(ParticipationStatus.PENDING_VERIFICATION, 2);
+        verify(author, proof, true, "Prima", 200);
+        assertState(ParticipationStatus.PENDING_VERIFICATION, 2);
+        verify(author, proof, true, "Prima", 409);
+        assertNotifications(player, PROOF_VERIFIED);
+        verify(author, task, true, "Seconda", 200);
+        assertState(ParticipationStatus.COMPLETED, 2);
+        assertNotifications(author, PROOF_SUBMITTED);
+        assertNotifications(player, PROOF_VERIFIED, PROOF_VERIFIED, MISSION_COMPLETED);
+    }
+
+    @Test
+    void lastAutomaticObjectiveUsesPreviousApproval() throws Exception {
+        start(Instant.now());
+        submitProof();
+        verify(author, proof, true, "Prima", 200);
+        assertState(ParticipationStatus.IN_PROGRESS, 1);
+        post(player, task + "/complete", "{}", 200);
+        assertState(ParticipationStatus.COMPLETED, 2);
+    }
+
+    private void assertNotifications(User recipient, NotificationType... expected) {
+        var messages = notifications.getAllForUser(recipient.getEmail());
+        assertTrue(messages.stream().allMatch(message -> id.equals(message.referenceId())));
+        assertEquals(Arrays.stream(expected).sorted().toList(),
+                messages.stream().map(NotificationResponse::type).sorted().toList());
+    }
+
+    @Test
+    void markingNotificationsReadIsPrivateAndIdempotent() throws Exception {
+        start(Instant.now());
+        submitProof();
+        post(player, task + "/complete", "{}", 200);
+        verify(author, proof, true, "Esito", 200);
+        var unread = notifications.getUnreadForUser(player.getEmail());
+        assertEquals(2, unread.size());
+        Long first = unread.getFirst().id();
+        var error = assertThrows(BusinessException.class,
+                () -> notifications.markAsRead(author.getEmail(), first));
+        assertEquals(HttpStatus.FORBIDDEN, error.getStatus());
+        assertEquals(2, notifications.getUnreadForUser(player.getEmail()).size());
+        assertTrue(notifications.getUnreadForUser(player.getEmail()).containsAll(unread));
+        notifications.markAsRead(player.getEmail(), first);
+        notifications.markAsRead(player.getEmail(), first);
+        assertEquals(List.of(unread.getLast()), notifications.getUnreadForUser(player.getEmail()));
+        notifications.markAllAsRead(player.getEmail());
+        assertTrue(notifications.getUnreadForUser(player.getEmail()).isEmpty());
+        assertNotifications(player, PROOF_VERIFIED, MISSION_COMPLETED);
+        assertEquals(1, notifications.getUnreadForUser(author.getEmail()).size());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"anonymous,401,401", "other,403,403", "author,403,200", "admin,403,200"})
+    void onlyParticipantCanAdvanceButAuthorAndAdminCanReview(
+            String role, int writeStatus, int reviewStatus) throws Exception {
+        start(Instant.now());
+        submitProof();
+        User actor = switch (role) {
+            case "anonymous" -> null;
+            case "other" -> createUser(Role.USER);
+            case "author" -> author;
+            case "admin" -> createUser(Role.ADMIN);
+            default -> throw new IllegalArgumentException(role);
+        };
+        var original = progressSnapshot();
+        post(actor, task + "/complete", "{}", writeStatus);
+        post(actor, "/abandon", "{}", writeStatus);
+        assertEquals(original, progressSnapshot());
+        assertNotifications(player);
+        verify(actor, proof, true, "Verifica", reviewStatus);
+        assertState(ParticipationStatus.IN_PROGRESS, 1);
+        assertNotifications(author);
+        if (reviewStatus == 200) {
+            assertNotifications(player, PROOF_VERIFIED);
+            assertEquals("APPROVED", sql.queryForObject("""
+                    select verification_status from objective_progress
+                    where participation_id = ? and completed
+                    """, String.class, id));
+        } else {
+            assertEquals(original, progressSnapshot());
+            assertNotifications(player);
+        }
+    }
+
+    @Test
+    void participantCannotReviewOwnPendingProof() throws Exception {
+        start(Instant.now());
+        submitProof();
+        post(player, task + "/complete", "{}", 200);
+        var original = progressSnapshot();
+        verify(player, proof, true, "Autoverifica", 403);
+        assertState(ParticipationStatus.PENDING_VERIFICATION, 2);
+        assertEquals(original, progressSnapshot());
+        assertNotifications(author, PROOF_SUBMITTED);
+        assertNotifications(player);
+    }
+}
