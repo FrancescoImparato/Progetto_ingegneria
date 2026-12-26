@@ -3,6 +3,7 @@ package it.unina.sidequest.service;
 
 import it.unina.sidequest.dto.*;
 import it.unina.sidequest.exception.BusinessException;
+import it.unina.sidequest.exception.ParticipationExpiredException;
 import it.unina.sidequest.model.*;
 import it.unina.sidequest.repository.*;
 import org.springframework.http.HttpStatus;
@@ -84,7 +85,7 @@ public class ParticipationService {
         return ParticipationResponse.from(p, now);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ParticipationExpiredException.class)
     public ParticipationResponse completeObjective(
         String userEmail, Long participationId, Long objectiveId, SubmitProgressRequest req
     ) {
@@ -97,7 +98,7 @@ public class ParticipationService {
 
         Instant now = Instant.now();
         if (p.refreshExpirationIfNeeded(now)) {
-            throw new BusinessException("Tempo scaduto! La missione è ora scaduta.", HttpStatus.CONFLICT);
+            throw new ParticipationExpiredException("Tempo scaduto! La missione è ora scaduta.");
         }
         if (p.getStatus() != ParticipationStatus.IN_PROGRESS) {
             throw new BusinessException("La missione non è più in corso", HttpStatus.CONFLICT);
@@ -122,7 +123,7 @@ public class ParticipationService {
         return ParticipationResponse.from(p, now);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ParticipationExpiredException.class)
     public ParticipationResponse abandonMission(String userEmail, Long participationId) {
         User user = findUser(userEmail);
         Participation p = findParticipation(participationId);
@@ -138,6 +139,7 @@ public class ParticipationService {
                 "Il tempo per '" + p.getMission().getTitle() + "' è scaduto.",
                 p.getId()
             );
+            throw new ParticipationExpiredException("Puoi abbandonare solo una missione in corso");
         }
         try {
             p.abandon();
