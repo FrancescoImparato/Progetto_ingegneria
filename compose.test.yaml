@@ -1,0 +1,56 @@
+# ==========================================
+# SideQuest - Ambiente di test
+# ==========================================
+
+name: sidequest-tests
+
+services:
+
+  # Database temporaneo per i test
+  db-test:
+    image: postgres:17-alpine
+
+    environment:
+      POSTGRES_DB: sidequest_test
+      POSTGRES_USER: test_user
+      POSTGRES_PASSWORD: test_password
+
+    tmpfs:
+      - /var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test_user -d sidequest_test"]
+      interval: 3s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  # Esecuzione dei test Maven
+  backend-test:
+    image: maven:3.9-eclipse-temurin-21
+
+    working_dir: /app
+
+    depends_on:
+      db-test:
+        condition: service_healthy
+
+    environment:
+      SPRING_PROFILES_ACTIVE: docker-test
+
+    volumes:
+      - ./backend/pom.xml:/app/pom.xml:ro
+      - ./backend/src:/app/src:ro
+      - maven_cache:/root/.m2
+
+    command:
+      - mvn
+      - -B
+      - clean
+      - test
+      - -DforkCount=1
+      - -DreuseForks=false
+      - -DfailIfNoTests=true
+
+volumes:
+  maven_cache:
