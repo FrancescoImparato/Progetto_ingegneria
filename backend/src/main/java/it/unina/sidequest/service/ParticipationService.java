@@ -186,6 +186,12 @@ public class ParticipationService {
         if (!progress.isCompleted()) {
             throw new BusinessException("L'obiettivo non è ancora stato completato dal partecipante", HttpStatus.BAD_REQUEST);
         }
+        if (!progress.getObjective().isRequiresProof()) {
+            throw new BusinessException("L'obiettivo non richiede una prova", HttpStatus.BAD_REQUEST);
+        }
+        if (progress.getVerificationStatus() != VerificationStatus.PENDING) {
+            throw new BusinessException("La prova non è in attesa di verifica", HttpStatus.CONFLICT);
+        }
 
         Instant now = Instant.now();
         progress.verify(req.approved(), req.note(), now);
