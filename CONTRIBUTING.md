@@ -13,7 +13,11 @@ La mappa dei percorsi e le regole per Codex sono in [AGENTS.md](AGENTS.md). Ognu
 
 ## 1. Iniziare o riprendere una sessione
 
-Dichiarare a Codex chi sta lavorando e con quale obiettivo. Leggere il proprio checkpoint esterno e controllare la situazione reale prima di aggiornarlo. Questi comandi funzionano nella radice del clone sia in zsh su macOS sia in PowerShell su Windows.
+Samuel usa Codex su macOS. Francesco sviluppa manualmente su Windows e può seguire questa guida con Git e GitHub, senza installare strumenti di IA né mantenere un checkpoint. Se sceglie di usare Codex, i checkpoint automatici restano facoltativi.
+
+Alla ripresa controllare il branch, i file locali e gli aggiornamenti di Issue e PR. Chi usa Codex indica il proprio nome e obiettivo. Se il checkpoint è attivo, confrontarlo con lo stato effettivo prima di aggiornarlo.
+
+Questi comandi funzionano nella radice del clone sia in zsh su macOS sia in PowerShell su Windows.
 
 ```sh
 git status -sb
@@ -65,7 +69,7 @@ git switch --no-track -c francesco/filtro-disponibilita origin/main
 git status -sb
 ```
 
-Per un branch locale già esistente e con albero pulito usare `git switch nome-branch` sostituendo il nome reale. Se la sessione è già sul branch giusto, conservarlo. Evitare di ricreare attività aperte. Aggiornare il checkpoint personale con la base e il primo passo.
+Per un branch locale già esistente e con albero pulito usare `git switch nome-branch` sostituendo il nome reale. Se la sessione è già sul branch giusto, conservarlo. Evitare di ricreare attività aperte. Se attivo, aggiornare il checkpoint personale con la base e il primo passo.
 
 ## 4. Verificare e preparare i commit
 
@@ -100,5 +104,5 @@ Se main avanza, rifare fetch e confrontare `git diff --name-only HEAD...origin/m
 
 - Controllare `git status -sb`, `git diff --stat`, `git diff --cached --stat` e ultimo commit. Distinguere lavoro locale da ciò che è visibile sul remoto.
 - Annotare prove, errori, dipendenze e primo passo eseguibile. Chiudere solo le risorse temporanee della propria sessione. Non cancellare database o volumi preesistenti.
-- Aggiornare l'Issue se autorizzati e salvare il checkpoint personale secondo [la procedura obbligatoria](AGENTS.md#checkpoint-personale-obbligatorio). Aggiornarlo anche durante il lavoro, soprattutto prima di operazioni lunghe.
-- Alla ripresa confrontare sempre il file con Git e il disco. Se divergono, preservare il lavoro reale e chiarire il punto prima di proseguire.
+- Aggiornare l'Issue se autorizzati, indicando cosa resta da fare e gli eventuali blocchi. Per il lavoro manuale di Francesco questo passaggio conclude la sessione.
+- Nelle sessioni di Samuel con Codex e solo su richiesta di Francesco nelle sue sessioni, seguire la [procedura di checkpoint personale](AGENTS.md#checkpoint-personale) durante il lavoro e alla chiusura.

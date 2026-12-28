@@ -2,17 +2,19 @@
 
 Istruzioni per Codex nell'intero repository. Progetto INGSW, requisiti R01–R06 e R13–R15. Obiettivo interno di consegnabilità al 16 febbraio 2027.
 
+Samuel usa Codex su macOS. Francesco sviluppa manualmente su Windows e può scegliere separatamente se usare Codex e se attivare i checkpoint automatici. Nessuno strumento di IA è un prerequisito per contribuire. Responsabilità, regole Git e revisione reciproca valgono per entrambi.
+
 ## Prima di agire
 
 1. Identifica chi sta lavorando dalla richiesta o da una conferma esplicita nella sessione. Se non è chiaro se sia Samuel Loria o Francesco Giovanni Imparato, chiedi conferma. Il sistema operativo da solo non identifica la persona.
-2. Leggi il checkpoint personale se esiste e confrontalo con Git e i file sul disco prima di aggiornarlo. Segui la procedura di ripresa sotto. Controlla eventuali istruzioni più specifiche.
+2. Se la procedura è attiva, leggi il checkpoint personale se esiste e confrontalo con Git e i file sul disco prima di aggiornarlo. Segui la procedura di ripresa sotto. Controlla eventuali istruzioni più specifiche.
 3. Esegui `git status -sb`, `git fetch origin`, `git branch -a` e `git log -5 --oneline origin/main`. Controlla Issue e PR aperte accessibili. Se non puoi verificarle, dichiaralo. I riferimenti Git delle PR non danno lo stato della revisione.
 4. Confronta i percorsi previsti con quelli modificati nei branch attivi tramite `git diff --name-only origin/main...origin/ramo`, sostituendo il nome reale. Segnala subito sovrapposizioni e concorda ordine e responsabile prima di intervenire sui file contesi. Se manca la connessione, segnala la data dell'ultimo riscontro disponibile.
-5. Registra obiettivo, branch, base e file nel checkpoint. Usa la procedura di [CONTRIBUTING.md](CONTRIBUTING.md) per dichiarare il lavoro e gestire le revisioni.
+5. Se la procedura è attiva, registra obiettivo, branch, base e file nel checkpoint. Usa la procedura di [CONTRIBUTING.md](CONTRIBUTING.md) per dichiarare il lavoro e gestire le revisioni.
 
 ## Responsabilità
 
-Entrambi possono leggere il progetto, rispettando la riservatezza. Non modificare autonomamente l'area dell'altro. Per interventi condivisi concordare **prima** ambito, responsabile, contratto e ordine di integrazione. Se serve il collega, annotare nel checkpoint e nella proposta di Issue la dipendenza, i file e il risultato richiesto. Proseguire con le parti indipendenti.
+Entrambi possono leggere il progetto, rispettando la riservatezza. Non modificare autonomamente l'area dell'altro. Per interventi condivisi concordare **prima** ambito, responsabile, contratto e ordine di integrazione. Se serve il collega, annotare la dipendenza, i file e il risultato richiesto nella proposta di Issue e, se attivo, nel checkpoint. Proseguire con le parti indipendenti.
 
 Nella tabella, J indica `backend/src/main/java/it/unina/sidequest/` e T indica `backend/src/test/java/it/unina/sidequest/`. I percorsi senza prefisso J o T partono dalla radice.
 
@@ -41,9 +43,11 @@ La responsabilità funzionale comprende i test pertinenti anche se aggiunti in f
 - Mai cancellare database o volumi esistenti, né interrompere servizi del collega. Per i test usare Docker isolato, nome progetto univoco e DB temporaneo. Verificare profilo, destinazione, mount, nomi e reti prima di avviare. Se l'isolamento è incerto sospendere quella prova. Rimuovere solo risorse temporanee della propria sessione.
 - Limitare il diff all'incarico. Non indebolire i test. Evitare dipendenze aggiuntive e refactoring non necessari. Registrare controlli eseguiti, esiti e limiti.
 
-## Checkpoint personale obbligatorio
+## Checkpoint personale
 
-Ogni sviluppatore mantiene sul proprio computer un solo file di avanzamento esterno al clone. Non tracciarlo in Git e non creare o aggiornare quello del collega.
+La procedura seguente è obbligatoria nelle sessioni di Samuel con Codex. Per Francesco è facoltativa anche quando usa Codex. Senza una sua richiesta esplicita, non creare cartelle o file di checkpoint per lui e non avviare aggiornamenti automatici. Per riprendere il lavoro manualmente bastano lo stato di Git, i file locali e le informazioni condivise nelle Issue e nelle PR.
+
+Chi attiva la procedura mantiene sul proprio computer un solo file di avanzamento esterno al clone. Non tracciarlo in Git e non creare o aggiornare quello del collega.
 
 | Persona | macOS e shell Unix | Windows PowerShell |
 |---|---|---|
