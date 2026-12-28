@@ -183,7 +183,7 @@ public class ModerationService {
                     .orElseThrow(() -> new BusinessException("Segnalazione collegata non trovata", HttpStatus.NOT_FOUND));
                 applyActiveSanctions(report.getMission());
             } else {
-                Participation p = participationRepository.findById(appeal.getTargetId())
+                Participation p = participationRepository.findForUpdateById(appeal.getTargetId())
                     .orElseThrow(() -> new BusinessException("Partecipazione collegata non trovata", HttpStatus.NOT_FOUND));
                 p.overrideOutcomeAfterAppeal(true, now);
             }

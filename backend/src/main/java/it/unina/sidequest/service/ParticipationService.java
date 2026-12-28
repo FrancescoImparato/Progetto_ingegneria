@@ -31,7 +31,9 @@ public class ParticipationService {
 
     @Transactional
     public ParticipationResponse acceptMission(String userEmail, Long missionId) {
-        User user = findUser(userEmail);
+        // Serializza le adesioni dello stesso utente fino al commit, inclusa la notifica.
+        User user = participationRepository.lockParticipant(userEmail)
+            .orElseThrow(() -> new BusinessException("Utente non trovato", HttpStatus.NOT_FOUND));
         Mission mission = findMission(missionId);
 
         if (!mission.isPublished()) {
@@ -65,9 +67,9 @@ public class ParticipationService {
     @Transactional
     public List<ParticipationResponse> getMyParticipations(String userEmail) {
         User user = findUser(userEmail);
+        List<Participation> list = participationRepository.findByUserIdOrderByAcceptedAtDescIdDesc(user.getId());
         Instant now = Instant.now();
-        List<Participation> list = participationRepository.findByUserIdOrderByAcceptedAtDesc(user.getId());
-        list.forEach(p -> p.refreshExpirationIfNeeded(now));
+        list.forEach(p -> expireAndNotify(p, now));
         return list.stream().map(p -> ParticipationResponse.from(p, now)).toList();
     }
 
@@ -81,7 +83,7 @@ public class ParticipationService {
             throw new BusinessException("Accesso non autorizzato", HttpStatus.FORBIDDEN);
         }
         Instant now = Instant.now();
-        p.refreshExpirationIfNeeded(now);
+        expireAndNotify(p, now);
         return ParticipationResponse.from(p, now);
     }
 
@@ -97,7 +99,7 @@ public class ParticipationService {
         }
 
         Instant now = Instant.now();
-        if (p.refreshExpirationIfNeeded(now)) {
+        if (expireAndNotify(p, now)) {
             throw new ParticipationExpiredException("Tempo scaduto! La missione è ora scaduta.");
         }
         if (p.getStatus() != ParticipationStatus.IN_PROGRESS) {
@@ -136,13 +138,7 @@ public class ParticipationService {
             throw new BusinessException("Non sei il partecipante di questa missione", HttpStatus.FORBIDDEN);
         }
         Instant now = Instant.now();
-        if (p.refreshExpirationIfNeeded(now)) {
-            notificationService.notify(
-                user,
-                NotificationType.MISSION_EXPIRED,
-                "Il tempo per '" + p.getMission().getTitle() + "' è scaduto.",
-                p.getId()
-            );
+        if (expireAndNotify(p, now)) {
             throw new ParticipationExpiredException("Puoi abbandonare solo una missione in corso");
         }
         try {
@@ -161,9 +157,9 @@ public class ParticipationService {
         if (!mission.isOwnedBy(author) && !author.isAdmin()) {
             throw new BusinessException("Solo l'autore può vedere le partecipazioni", HttpStatus.FORBIDDEN);
         }
+        List<Participation> list = participationRepository.findByMissionIdOrderByAcceptedAtDescIdDesc(missionId);
         Instant now = Instant.now();
-        List<Participation> list = participationRepository.findByMissionIdOrderByAcceptedAtDesc(missionId);
-        list.forEach(p -> p.refreshExpirationIfNeeded(now));
+        list.forEach(p -> expireAndNotify(p, now));
         return list.stream().map(p -> ParticipationResponse.from(p, now)).toList();
     }
 
@@ -179,7 +175,7 @@ public class ParticipationService {
         }
         Instant now = Instant.now();
         // Il termine riguarda la consegna, non il giudizio sulle prove già consegnate in tempo.
-        if (p.refreshExpirationIfNeeded(now)) {
+        if (expireAndNotify(p, now)) {
             throw new ParticipationExpiredException("Tempo scaduto! La missione è ora scaduta.");
         }
         if (p.getStatus() != ParticipationStatus.PENDING_VERIFICATION
@@ -213,6 +209,20 @@ public class ParticipationService {
             p.getId()
         );
         return ParticipationResponse.from(p, now);
+    }
+
+    // La partecipazione è già bloccata. Stato e avviso sono salvati nella stessa transazione.
+    private boolean expireAndNotify(Participation participation, Instant now) {
+        if (!participation.refreshExpirationIfNeeded(now)) {
+            return false;
+        }
+        notificationService.notify(
+            participation.getUser(),
+            NotificationType.MISSION_EXPIRED,
+            "Il tempo per '" + participation.getMission().getTitle() + "' è scaduto.",
+            participation.getId()
+        );
+        return true;
     }
 
     private void evaluateAndNotify(Participation p, Instant now) {
@@ -252,7 +262,7 @@ public class ParticipationService {
     }
 
     private Participation findParticipation(Long id) {
-        return participationRepository.findById(id)
+        return participationRepository.findForUpdateById(id)
             .orElseThrow(() -> new BusinessException("Partecipazione non trovata", HttpStatus.NOT_FOUND));
     }
 }
