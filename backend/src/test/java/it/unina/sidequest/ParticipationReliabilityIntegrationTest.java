@@ -169,26 +169,105 @@ class ParticipationReliabilityIntegrationTest {
         assertTrue(notifications.getAllForUser(player.getEmail()).isEmpty());
     }
 
-    // Caratterizzazione del comportamento attuale, da rivedere con la traccia sul reinvio.
+    private List<Map<String, Object>> notificationSnapshot() {
+        return sql.queryForList("""
+                select * from notifications where recipient_id in (?, ?) order by id
+                """, player.getId(), author.getId());
+    }
+
+    private int score() {
+        return sql.queryForObject("select score_awarded from participations where id = ?", Integer.class, id);
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"automatic", "pending", "approved", "rejected"})
-    void characterizeResubmission(String scenario) throws Exception {
+    @CsvSource({"automatic,APPROVED", "pending,PENDING", "approved,APPROVED", "rejected,REJECTED"})
+    void resubmissionPreservesFirstDelivery(String scenario, VerificationStatus expected) throws Exception {
         start(Instant.now());
-        boolean automatic = scenario.equals("automatic");
-        String path = (automatic ? task : proof) + "/complete";
-        post(player, path, "{\"proofText\":\"originale\"}", 200);
-        if (scenario.equals("approved") || scenario.equals("rejected")) {
+        String path = (scenario.equals("automatic") ? task : proof) + "/complete";
+        post(player, path, """
+                {"proofText":"originale","proofImageUrl":"https://example.test/prima.png"}
+                """, 200);
+        boolean reviewed = scenario.equals("approved") || scenario.equals("rejected");
+        if (reviewed) {
             verify(author, proof, scenario.equals("approved"), "Prima", 200);
         }
-        post(player, path, "{\"proofText\":\"nuova\"}", 200);
+        var original = progressSnapshot();
+        var messages = notificationSnapshot();
+        int points = score();
+        post(player, path, """
+                {"proofText":"nuova","proofImageUrl":"https://example.test/seconda.png"}
+                """, 409);
         assertState(ParticipationStatus.IN_PROGRESS, 1);
-        var row = sql.queryForMap("select proof_text, verification_status, verification_note, verified_at "
-                + "from objective_progress where participation_id = ? and completed", id);
-        assertEquals("nuova", row.get("proof_text"));
-        assertEquals(automatic ? "APPROVED" : "PENDING", row.get("verification_status"));
-        if (scenario.equals("approved") || scenario.equals("rejected")) {
+        assertEquals(original, progressSnapshot());
+        assertEquals(messages, notificationSnapshot());
+        assertEquals(points, score());
+        var row = sql.queryForMap("""
+                select proof_text, proof_image_url, submitted_at, verification_status, verification_note, verified_at
+                from objective_progress where participation_id = ? and completed
+                """, id);
+        assertEquals("originale", row.get("proof_text"));
+        assertEquals("https://example.test/prima.png", row.get("proof_image_url"));
+        assertNotNull(row.get("submitted_at"));
+        assertEquals(expected.name(), row.get("verification_status"));
+        if (reviewed) {
             assertEquals("Prima", row.get("verification_note"));
             assertNotNull(row.get("verified_at"));
+        }
+    }
+
+    private void passDeadline(boolean readDetailFirst) throws Exception {
+        // Spostiamo il termine dopo gli invii già confermati, senza attendere il timer reale.
+        assertEquals(1, sql.update("update participations set expires_at = current_timestamp where id = ?", id));
+        assertEquals(0, sql.queryForObject("""
+                select count(*) from objective_progress op join participations p on p.id = op.participation_id
+                where p.id = ? and op.completed and op.submitted_at >= p.expires_at
+                """, Integer.class, id));
+        if (readDetailFirst) {
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/participations/" + id))
+                    .header("Authorization", "Bearer " + jwt.generateToken(player))
+                    .GET().build();
+            assertEquals(200, CLIENT.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,true", "false,false", "true,true", "true,false"})
+    void lateReviewExpiresPartialParticipation(boolean readDetailFirst, boolean approved) throws Exception {
+        start(Instant.now());
+        submitProof();
+        assertState(ParticipationStatus.IN_PROGRESS, 1);
+        var original = progressSnapshot();
+        var messages = notificationSnapshot();
+        passDeadline(readDetailFirst);
+        assertState(readDetailFirst ? ParticipationStatus.EXPIRED : ParticipationStatus.IN_PROGRESS, 1);
+        verify(author, proof, approved, "Fuori tempo", 409);
+        assertState(ParticipationStatus.EXPIRED, 1);
+        assertEquals(original, progressSnapshot());
+        assertEquals(0, score());
+        assertEquals(messages, notificationSnapshot());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,true", "false,false", "true,true", "true,false"})
+    void lateReviewAllowsTimelyDelivery(boolean readDetailFirst, boolean approved) throws Exception {
+        start(Instant.now());
+        submitProof();
+        post(player, task + "/complete", "{}", 200);
+        assertState(ParticipationStatus.PENDING_VERIFICATION, 2);
+        passDeadline(readDetailFirst);
+        assertState(ParticipationStatus.PENDING_VERIFICATION, 2);
+        verify(author, proof, approved, "Esito tardivo", 200);
+        assertState(approved ? ParticipationStatus.COMPLETED : ParticipationStatus.FAILED, 2);
+        assertEquals(approved ? 100 : 0, score());
+        assertEquals(approved ? "APPROVED" : "REJECTED", sql.queryForObject("""
+                select verification_status from objective_progress
+                where participation_id = ? and verification_note = 'Esito tardivo' and verified_at is not null
+                """, String.class, id));
+        assertNotifications(author, PROOF_SUBMITTED);
+        if (approved) {
+            assertNotifications(player, PROOF_VERIFIED, MISSION_COMPLETED);
+        } else {
+            assertNotifications(player, PROOF_VERIFIED);
         }
     }
 
