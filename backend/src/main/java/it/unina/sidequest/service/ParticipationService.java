@@ -109,6 +109,10 @@ public class ParticipationService {
             .findFirst()
             .orElseThrow(() -> new BusinessException("Obiettivo non appartenente a questa missione", HttpStatus.NOT_FOUND));
 
+        if (progress.isCompleted()) {
+            throw new BusinessException("L'obiettivo è già stato completato", HttpStatus.CONFLICT);
+        }
+
         String text = req != null ? req.proofText() : null;
         String img = req != null ? req.proofImageUrl() : null;
 
@@ -163,7 +167,7 @@ public class ParticipationService {
         return list.stream().map(p -> ParticipationResponse.from(p, now)).toList();
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ParticipationExpiredException.class)
     public ParticipationResponse verifyObjectiveProof(
         String authorEmail, Long participationId, Long objectiveId, VerifyProofRequest req
     ) {
@@ -172,6 +176,11 @@ public class ParticipationService {
 
         if (!p.getMission().isOwnedBy(author) && !author.isAdmin()) {
             throw new BusinessException("Solo l'autore può verificare le prove", HttpStatus.FORBIDDEN);
+        }
+        Instant now = Instant.now();
+        // Il termine riguarda la consegna, non il giudizio sulle prove già consegnate in tempo.
+        if (p.refreshExpirationIfNeeded(now)) {
+            throw new ParticipationExpiredException("Tempo scaduto! La missione è ora scaduta.");
         }
         if (p.getStatus() != ParticipationStatus.PENDING_VERIFICATION
             && p.getStatus() != ParticipationStatus.IN_PROGRESS) {
@@ -193,7 +202,6 @@ public class ParticipationService {
             throw new BusinessException("La prova non è in attesa di verifica", HttpStatus.CONFLICT);
         }
 
-        Instant now = Instant.now();
         progress.verify(req.approved(), req.note(), now);
         evaluateAndNotify(p, now);
         notificationService.notify(

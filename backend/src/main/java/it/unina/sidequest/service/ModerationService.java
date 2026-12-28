@@ -81,26 +81,22 @@ public class ModerationService {
 
         Instant now = Instant.now();
         try {
-            report.decide(admin, req.action(), req.decisionNote().trim(), now);
+            report.decide(admin, req.action(), req.decisionNote(), now);
         } catch (IllegalStateException ex) {
             throw new BusinessException(ex.getMessage(), HttpStatus.CONFLICT);
         }
 
         Mission mission = report.getMission();
-        if (req.action() == ModerationAction.SUSPEND_MISSION) {
-            mission.suspend();
+        if (report.getStatus() == ReportStatus.ACTION_TAKEN) {
+            applyActiveSanctions(mission);
+            String action = req.action() == ModerationAction.REMOVE_MISSION ? "Rimozione" : "Sospensione";
+            String remaining = req.action() == ModerationAction.SUSPEND_MISSION
+                    && mission.getStatus() == MissionStatus.REMOVED ? " (resta rimossa)" : "";
             notificationService.notify(
                 mission.getAuthor(),
                 NotificationType.MISSION_MODERATED,
-                "La tua missione '" + mission.getTitle() + "' è stata sospesa: " + req.decisionNote(),
-                report.getId()
-            );
-        } else if (req.action() == ModerationAction.REMOVE_MISSION) {
-            mission.remove();
-            notificationService.notify(
-                mission.getAuthor(),
-                NotificationType.MISSION_MODERATED,
-                "La tua missione '" + mission.getTitle() + "' è stata rimossa: " + req.decisionNote(),
+                action + " della missione '" + mission.getTitle() + "'" + remaining
+                    + ": " + notificationSummary(report.getDecisionNote()),
                 report.getId()
             );
         }
@@ -113,7 +109,7 @@ public class ModerationService {
         );
 
         logRepository.save(new ModerationLog(
-            admin, req.action().name(), "REPORT", report.getId(), req.decisionNote().trim()
+            admin, req.action().name(), "REPORT", report.getId(), req.decisionNote()
         ));
 
         reportRepository.save(report);
@@ -176,7 +172,7 @@ public class ModerationService {
 
         Instant now = Instant.now();
         try {
-            appeal.decide(admin, req.accepted(), req.decisionNote().trim(), now);
+            appeal.decide(admin, req.accepted(), req.decisionNote(), now);
         } catch (IllegalStateException ex) {
             throw new BusinessException(ex.getMessage(), HttpStatus.CONFLICT);
         }
@@ -185,7 +181,7 @@ public class ModerationService {
             if (appeal.getTargetType() == AppealTargetType.MODERATION_REPORT) {
                 Report report = reportRepository.findById(appeal.getTargetId())
                     .orElseThrow(() -> new BusinessException("Segnalazione collegata non trovata", HttpStatus.NOT_FOUND));
-                report.getMission().restoreToPublished();
+                applyActiveSanctions(report.getMission());
             } else {
                 Participation p = participationRepository.findById(appeal.getTargetId())
                     .orElseThrow(() -> new BusinessException("Partecipazione collegata non trovata", HttpStatus.NOT_FOUND));
@@ -197,7 +193,7 @@ public class ModerationService {
             appeal.getRequester(),
             NotificationType.APPEAL_DECIDED,
             "La tua richiesta di riesame #" + appeal.getId() + " è stata "
-                + (req.accepted() ? "ACCOLTA" : "RESPINTA") + ": " + req.decisionNote(),
+                + (req.accepted() ? "ACCOLTA" : "RESPINTA") + ": " + notificationSummary(appeal.getDecisionNote()),
             appeal.getId()
         );
 
@@ -206,7 +202,7 @@ public class ModerationService {
             req.accepted() ? "APPEAL_ACCEPTED" : "APPEAL_REJECTED",
             "APPEAL",
             appeal.getId(),
-            req.decisionNote().trim()
+            req.decisionNote()
         ));
 
         appealRepository.save(appeal);
@@ -217,6 +213,28 @@ public class ModerationService {
     public List<ModerationLogResponse> getAuditLogs() {
         return logRepository.findAllByOrderByCreatedAtDesc()
             .stream().map(ModerationLogResponse::from).toList();
+    }
+
+    // Titolo fino a 150 unità UTF-16, estratto fino a 240 e spazio per il testo fisso (limite 500).
+    private String notificationSummary(String note) {
+        int maxCodePoints = 120;
+        String text = note.strip();
+        if (text.codePointCount(0, text.length()) <= maxCodePoints) {
+            return text;
+        }
+        return text.substring(0, text.offsetByCodePoints(0, maxCodePoints)) + "…";
+    }
+
+    private void applyActiveSanctions(Mission mission) {
+        List<ModerationAction> active = reportRepository.findActiveSanctions(mission.getId());
+        // Una sospensione non può attenuare una rimozione ancora valida.
+        if (active.contains(ModerationAction.REMOVE_MISSION)) {
+            mission.remove();
+        } else if (active.contains(ModerationAction.SUSPEND_MISSION)) {
+            mission.suspend();
+        } else {
+            mission.restoreToPublished();
+        }
     }
 
     private User findUser(String email) {
