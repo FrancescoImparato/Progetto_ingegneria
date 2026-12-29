@@ -62,6 +62,53 @@ class ModerationIntegrationTest {
         missionId = missions.saveAndFlush(mission).getId();
     }
 
+    @Test
+    void privateDraftCannotBeReportedOrDisclosed() throws Exception {
+        sql.update("update missions set status = 'DRAFT' where id = ?", missionId);
+        var reporter = user(Role.USER);
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/reports"))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + jwt.generateToken(reporter))
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"missionId":%d,"reason":"OTHER","details":"Da verificare"}
+                        """.formatted(missionId))).build();
+        var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(404, response.statusCode());
+        assertFalse(response.body().contains("È"));
+        assertTrue(moderation.getMyReports(reporter.getEmail()).isEmpty());
+    }
+
+    @Test
+    void legacyDraftReportCanOnlyBeDismissedWithoutLeakingTitle() throws Exception {
+        var reporter = user(Role.USER);
+        Long reportId = report(reporter);
+        sql.update("update missions set status = 'DRAFT' where id = ?", missionId);
+        decide("reports", reportId, "\"action\":\"SUSPEND_MISSION\"", "Verifica", 409);
+        assertVisibility(MissionStatus.DRAFT);
+        decide("reports", reportId, "\"action\":\"DISMISS\"", "Archiviata", 200);
+        var mine = moderation.getMyReports(reporter.getEmail()).getFirst();
+        assertEquals(ReportStatus.DISMISSED, mine.status());
+        assertFalse(mine.missionTitle().contains("È"));
+        assertFalse(notifications.getAllForUser(reporter.getEmail()).getFirst().message().contains("È"));
+    }
+
+    @Test
+    void appealWithoutEvidenceOfPriorPublicationCannotPublishLegacyMission() throws Exception {
+        Long reportId = report(user(Role.USER));
+        // Riproduce lo storico precedente alla registrazione dello stato editoriale.
+        sql.update("""
+                update reports set status = 'ACTION_TAKEN', action_taken = 'SUSPEND_MISSION',
+                    moderator_id = ?, decision_note = 'Sospesa', decided_at = current_timestamp where id = ?
+                """, admin.getId(), reportId);
+        sql.update("update missions set status = 'SUSPENDED' where id = ?", missionId);
+        Long review = appeal(reportId);
+        decide("appeals", review, "\"accepted\":true", "Accolto", 409);
+        assertVisibility(MissionStatus.SUSPENDED);
+        assertEquals("PENDING", sql.queryForObject("select status from appeals where id = ?", String.class, review));
+        assertHistory("APPEAL", review, null);
+        assertNotification(author, NotificationType.APPEAL_DECIDED, review, false);
+    }
+
     private Long report(User reporter) {
         return moderation.createReport(reporter.getEmail(),
                 new CreateReportRequest(missionId, ReportReason.OTHER, "Da verificare")).id();
@@ -119,8 +166,13 @@ class ModerationIntegrationTest {
         assertEquals("ACCEPTED", sql.queryForObject("select status from appeals where id = ?", String.class, review));
         assertEquals(2, sql.queryForObject(
                 "select count(*) from reports where id in (?, ?) and status = 'ACTION_TAKEN'", Integer.class, one, two));
-        assertEquals(3, sql.queryForObject("select count(*) from moderation_logs where actor_id = ?",
-                Integer.class, admin.getId()));
+        assertEquals(3, sql.queryForObject("""
+                select count(*) from moderation_logs where actor_id = ? and target_type in ('REPORT', 'APPEAL')
+                """, Integer.class, admin.getId()));
+        assertEquals(1, sql.queryForObject("""
+                select count(*) from moderation_logs where actor_id = ? and target_type = 'MISSION'
+                    and target_id = ? and action = 'PUBLIC_BEFORE_SANCTION'
+                """, Integer.class, admin.getId(), missionId));
         assertEquals(3, notifications.getAllForUser(author.getEmail()).size());
         accept(appeal(two));
         assertVisibility(MissionStatus.PUBLISHED);

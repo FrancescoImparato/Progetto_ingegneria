@@ -15,6 +15,9 @@ import java.util.List;
 @Service
 public class ModerationService {
 
+    private static final String PUBLIC_BEFORE_SANCTION = "PUBLIC_BEFORE_SANCTION";
+    private static final String PRIVATE_TITLE = "Missione non disponibile";
+
     private final ReportRepository reportRepository;
     private final AppealRepository appealRepository;
     private final ModerationLogRepository logRepository;
@@ -46,6 +49,7 @@ public class ModerationService {
     public ReportResponse createReport(String userEmail, CreateReportRequest req) {
         User reporter = findUser(userEmail);
         Mission mission = missionRepository.findById(req.missionId())
+            .filter(Mission::isPublished)
             .orElseThrow(() -> new BusinessException("Missione non trovata", HttpStatus.NOT_FOUND));
 
         if (mission.isOwnedBy(reporter)) {
@@ -63,7 +67,19 @@ public class ModerationService {
     public List<ReportResponse> getMyReports(String userEmail) {
         User reporter = findUser(userEmail);
         return reportRepository.findByReporterIdOrderByCreatedAtDesc(reporter.getId())
-            .stream().map(ReportResponse::from).toList();
+            .stream().map(this::responseForReporter).toList();
+    }
+
+    private ReportResponse responseForReporter(Report report) {
+        Mission mission = report.getMission();
+        if (hasPublicationEvidence(mission)) {
+            return ReportResponse.from(report);
+        }
+        // Segnalazioni pregresse su bozze: mantenere consultabile lo stato della segnalazione.
+        return new ReportResponse(report.getId(), mission.getId(), PRIVATE_TITLE, null,
+            report.getReporter().getId(), report.getReporter().getNickname(), report.getReason(),
+            report.getDetails(), report.getStatus(), report.getActionTaken(), null,
+            report.getDecidedAt(), report.getCreatedAt());
     }
 
     @Transactional(readOnly = true)
@@ -79,6 +95,10 @@ public class ModerationService {
         Report report = reportRepository.findById(reportId)
             .orElseThrow(() -> new BusinessException("Segnalazione non trovata", HttpStatus.NOT_FOUND));
 
+        Mission mission = report.getMission();
+        if (mission.getStatus() == MissionStatus.DRAFT && req.action() != ModerationAction.DISMISS) {
+            throw new BusinessException("Una bozza non può essere sanzionata", HttpStatus.CONFLICT);
+        }
         Instant now = Instant.now();
         try {
             report.decide(admin, req.action(), req.decisionNote(), now);
@@ -86,8 +106,13 @@ public class ModerationService {
             throw new BusinessException(ex.getMessage(), HttpStatus.CONFLICT);
         }
 
-        Mission mission = report.getMission();
+        boolean publicTitle = hasPublicationEvidence(mission);
         if (report.getStatus() == ReportStatus.ACTION_TAKEN) {
+            // Dopo la sospensione lo stato della missione, da solo, non prova la pubblicazione.
+            if (mission.isPublished()) {
+                logRepository.save(new ModerationLog(admin, PUBLIC_BEFORE_SANCTION, "MISSION",
+                    mission.getId(), "Missione pubblicata prima della sanzione sul report #" + reportId));
+            }
             applyActiveSanctions(mission);
             String action = req.action() == ModerationAction.REMOVE_MISSION ? "Rimozione" : "Sospensione";
             String remaining = req.action() == ModerationAction.SUSPEND_MISSION
@@ -104,7 +129,8 @@ public class ModerationService {
         notificationService.notify(
             report.getReporter(),
             NotificationType.REPORT_DECIDED,
-            "La tua segnalazione su '" + mission.getTitle() + "' è stata esaminata (" + report.getStatus() + ").",
+            "La tua segnalazione su '" + (publicTitle ? mission.getTitle() : PRIVATE_TITLE)
+                + "' è stata esaminata (" + report.getStatus() + ").",
             report.getId()
         );
 
@@ -183,7 +209,7 @@ public class ModerationService {
                     .orElseThrow(() -> new BusinessException("Segnalazione collegata non trovata", HttpStatus.NOT_FOUND));
                 applyActiveSanctions(report.getMission());
             } else {
-                Participation p = participationRepository.findById(appeal.getTargetId())
+                Participation p = participationRepository.findForUpdateById(appeal.getTargetId())
                     .orElseThrow(() -> new BusinessException("Partecipazione collegata non trovata", HttpStatus.NOT_FOUND));
                 p.overrideOutcomeAfterAppeal(true, now);
             }
@@ -225,6 +251,15 @@ public class ModerationService {
         return text.substring(0, text.offsetByCodePoints(0, maxCodePoints)) + "…";
     }
 
+    private boolean hasPublicationEvidence(Mission mission) {
+        if (mission.getStatus() == MissionStatus.DRAFT) {
+            return false;
+        }
+        return mission.isPublished()
+            || logRepository.existsByTargetTypeAndTargetIdAndAction("MISSION", mission.getId(), PUBLIC_BEFORE_SANCTION)
+            || participationRepository.existsByMissionId(mission.getId());
+    }
+
     private void applyActiveSanctions(Mission mission) {
         List<ModerationAction> active = reportRepository.findActiveSanctions(mission.getId());
         // Una sospensione non può attenuare una rimozione ancora valida.
@@ -232,8 +267,11 @@ public class ModerationService {
             mission.remove();
         } else if (active.contains(ModerationAction.SUSPEND_MISSION)) {
             mission.suspend();
-        } else {
+        } else if (hasPublicationEvidence(mission)) {
             mission.restoreToPublished();
+        } else {
+            // Il rollback lascia il riesame pendente, senza log o notifiche di accoglimento.
+            throw new BusinessException("Pubblicazione precedente non verificabile", HttpStatus.CONFLICT);
         }
     }
 

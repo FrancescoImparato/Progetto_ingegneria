@@ -25,6 +25,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -68,26 +69,133 @@ class ParticipationReliabilityIntegrationTest {
     }
 
     private void start(Instant acceptedAt, boolean secondRequiresProof) {
-        Mission mission = new Mission("Enigma", "Due obiettivi", MissionCategory.ENIGMA,
-                MissionType.SECRET_TIMED, 20, 100, null, null, null, null, author);
-        mission.addObjective("Indizio", "Invia la soluzione", 1, true);
-        mission.addObjective("Arrivo", "Raggiungi la meta", 2, secondRequiresProof);
-        mission.publish();
-        missions.saveAndFlush(mission);
+        Mission mission = publishedMission(secondRequiresProof);
         id = participations.saveAndFlush(new Participation(player, mission, acceptedAt)).getId();
         proof = "/objectives/" + mission.getObjectives().get(0).getId();
         task = "/objectives/" + mission.getObjectives().get(1).getId();
     }
 
-    private void post(User user, String path, String json, int expected) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/participations/" + id + path))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json));
+    private Mission publishedMission(boolean secondRequiresProof) {
+        Mission mission = new Mission("Enigma", "Due obiettivi", MissionCategory.ENIGMA,
+                MissionType.SECRET_TIMED, 20, 100, null, null, null, null, author);
+        mission.addObjective("Indizio", "Invia la soluzione", 1, true);
+        mission.addObjective("Arrivo", "Raggiungi la meta", 2, secondRequiresProof);
+        mission.publish();
+        return missions.saveAndFlush(mission);
+    }
+
+    private HttpRequest.Builder request(User user, String path) {
+        var builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/" + path))
+                .timeout(Duration.ofSeconds(30));
         if (user != null) {
-            request.header("Authorization", "Bearer " + jwt.generateToken(user));
+            builder.header("Authorization", "Bearer " + jwt.generateToken(user));
         }
-        var response = CLIENT.send(request.build(), HttpResponse.BodyHandlers.discarding());
-        assertEquals(expected, response.statusCode(), path);
+        return builder;
+    }
+
+    private HttpRequest command(User user, String path, String json) {
+        return request(user, path).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json)).build();
+    }
+
+    private void post(User user, String path, String json, int expected) throws Exception {
+        var req = command(user, "participations/" + id + path, json);
+        assertEquals(expected, CLIENT.send(req, HttpResponse.BodyHandlers.discarding()).statusCode(), path);
+    }
+
+    // Una terza connessione trattiene la riga finché PostgreSQL vede entrambe
+    // le transazioni HTTP in attesa. Nessuna ipotesi sull'ordine di arrivo.
+    private List<Integer> race(String lockQuery, long key, HttpRequest first, HttpRequest second) throws Exception {
+        try (var gate = sql.getDataSource().getConnection();
+             var lock = gate.prepareStatement(lockQuery)) {
+            gate.setAutoCommit(false);
+            lock.setLong(1, key);
+            try (var rows = lock.executeQuery()) {
+                assertTrue(rows.next());
+            }
+            var one = CLIENT.sendAsync(first, HttpResponse.BodyHandlers.discarding());
+            var two = CLIENT.sendAsync(second, HttpResponse.BodyHandlers.discarding());
+            try {
+                long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+                while (sql.queryForObject("""
+                        select count(*) from pg_stat_activity
+                        where datname = current_database() and wait_event_type = 'Lock'
+                          and cardinality(pg_blocking_pids(pid)) > 0
+                        """, Integer.class) < 2) {
+                    assertTrue(System.nanoTime() < deadline, "Due transazioni concorrenti non osservate");
+                }
+            } finally {
+                gate.rollback();
+            }
+            var codes = List.of(one.get().statusCode(), two.get().statusCode());
+            System.out.println("PostgreSQL: due sessioni bloccate, HTTP " + first.uri().getPath() + " " + codes);
+            return codes;
+        }
+    }
+
+    @Test
+    void concurrentAcceptanceCreatesOnlyOneAttemptAndAllowsRetryAfterAbandonment() throws Exception {
+        var mission = publishedMission(false);
+        var accept = command(player, "missions/" + mission.getId() + "/accept", "{}");
+        var codes = race("select id from users where id = ? for update", player.getId(), accept, accept);
+        assertEquals(List.of(201, 409), codes.stream().sorted().toList());
+        String attempts = "select id from participations where user_id = ? and mission_id = ?";
+        id = sql.queryForObject(attempts, Long.class, player.getId(), mission.getId());
+        assertState(ParticipationStatus.IN_PROGRESS, 0);
+        assertNotifications(player, MISSION_ACCEPTED);
+        post(player, "/abandon", "{}", 200);
+        assertEquals(201, CLIENT.send(accept, HttpResponse.BodyHandlers.discarding()).statusCode());
+        assertState(ParticipationStatus.ABANDONED, 0);
+        assertEquals(2, sql.queryForList(attempts, Long.class, player.getId(), mission.getId()).size());
+    }
+
+    @Test
+    void oppositeConcurrentReviewsPersistOnlyTheWinningDecision() throws Exception {
+        start(Instant.now());
+        submitProof();
+        post(player, task + "/complete", "{}", 200);
+        String path = "participations/" + id + proof + "/verify";
+        var codes = race("select id from participations where id = ? for update", id,
+                command(author, path, "{\"approved\":true,\"note\":\"Corretta\"}"),
+                command(author, path, "{\"approved\":false,\"note\":\"Errata\"}"));
+        assertEquals(List.of(200, 409), codes.stream().sorted().toList());
+        boolean approved = codes.getFirst() == 200;
+        assertState(approved ? ParticipationStatus.COMPLETED : ParticipationStatus.FAILED, 2);
+        assertEquals(approved ? 100 : 0, score());
+        var row = sql.queryForMap("""
+                select proof_text, verification_status, verification_note, verified_at
+                from objective_progress where participation_id = ? and proof_text = 'originale'
+                """, id);
+        assertEquals(approved ? "APPROVED" : "REJECTED", row.get("verification_status"));
+        assertEquals(approved ? "Corretta" : "Errata", row.get("verification_note"));
+        assertNotNull(row.get("verified_at"));
+        assertNotifications(author, PROOF_SUBMITTED);
+        if (approved) {
+            assertNotifications(player, PROOF_VERIFIED, MISSION_COMPLETED);
+        } else {
+            assertNotifications(player, PROOF_VERIFIED);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"detail", "mine", "author"})
+    void concurrentAndRepeatedReadsNotifyExpirationOnce(String view) throws Exception {
+        start(Instant.now().minusSeconds(1260));
+        long missionId = sql.queryForObject("select mission_id from participations where id = ?", Long.class, id);
+        var read = switch (view) {
+            case "mine" -> request(player, "participations/mine");
+            case "author" -> request(author, "missions/" + missionId + "/participations");
+            default -> request(player, "participations/" + id);
+        };
+        var get = read.GET().build();
+        var codes = race("select id from participations where id = ? for update", id, get, get);
+        assertEquals(List.of(200, 200), codes);
+        assertState(ParticipationStatus.EXPIRED, 0);
+        assertNotifications(player, MISSION_EXPIRED);
+        assertEquals(200, CLIENT.send(get, HttpResponse.BodyHandlers.discarding()).statusCode());
+        post(player, "/abandon", "{}", 409);
+        assertNotifications(player, MISSION_EXPIRED);
+        assertNotifications(author);
     }
 
     // Nessuna transazione sul test. La SELECT osserva il commit del servizio dopo la richiesta HTTP senza ricalcolare la scadenza.
@@ -109,11 +217,7 @@ class ParticipationReliabilityIntegrationTest {
         post(player, "/abandon", "{}", 409);
         assertState(ParticipationStatus.EXPIRED, 0);
         assertNotifications(author);
-        if (action.equals("abandon")) {
-            assertNotifications(player, MISSION_EXPIRED);
-        } else {
-            assertNotifications(player);
-        }
+        assertNotifications(player, MISSION_EXPIRED);
     }
 
     private void submitProof() throws Exception {
@@ -237,14 +341,14 @@ class ParticipationReliabilityIntegrationTest {
         submitProof();
         assertState(ParticipationStatus.IN_PROGRESS, 1);
         var original = progressSnapshot();
-        var messages = notificationSnapshot();
         passDeadline(readDetailFirst);
         assertState(readDetailFirst ? ParticipationStatus.EXPIRED : ParticipationStatus.IN_PROGRESS, 1);
         verify(author, proof, approved, "Fuori tempo", 409);
         assertState(ParticipationStatus.EXPIRED, 1);
         assertEquals(original, progressSnapshot());
         assertEquals(0, score());
-        assertEquals(messages, notificationSnapshot());
+        assertNotifications(author);
+        assertNotifications(player, MISSION_EXPIRED);
     }
 
     @ParameterizedTest
