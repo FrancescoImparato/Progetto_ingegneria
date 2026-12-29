@@ -1,6 +1,7 @@
 package it.unina.sidequest;
 
 import it.unina.sidequest.model.Mission;
+import it.unina.sidequest.model.Role;
 import it.unina.sidequest.repository.MissionRepository;
 import it.unina.sidequest.repository.UserRepository;
 import it.unina.sidequest.security.JwtService;
@@ -97,7 +98,7 @@ class MissionLocationIntegrationTest {
     }
 
     private void checkLocation(Double lat, Double lon, boolean valid) throws Exception {
-        String token = jwt.generateToken(users.findByEmail("mario@sidequest.it").orElseThrow());
+        String token = jwt.generateToken(SyntheticUsers.create(users, Role.USER));
         String title = "R02-" + UUID.randomUUID();
         try (HttpClient client = HttpClient.newHttpClient()) {
             send(client, token, null, title, lat, lon, valid ? 201 : 400);

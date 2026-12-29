@@ -1,34 +1,33 @@
 package it.unina.sidequest.exception;
 
-// exception/GlobalExceptionHandler.java
-
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import java.time.Instant;
-import java.util.Map;
+
 import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
-    public ResponseEntity<Map<String, Object>> handleBusiness(BusinessException ex) {
-        return ResponseEntity.status(ex.getStatus()).body(Map.of(
-            "timestamp", Instant.now().toString(),
-            "error", ex.getMessage()
-        ));
+    public ResponseEntity<ApiError> handleBusiness(BusinessException ex) {
+        var status = ex.getStatus();
+        var body = status.is5xxServerError() ? ApiError.forStatus(status.value()) : ApiError.of(ex.getMessage());
+        return ResponseEntity.status(status).body(body);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, Object>> handleValidation(MethodArgumentNotValidException ex) {
+    public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException ex) {
         String details = ex.getBindingResult().getFieldErrors().stream()
             .map(fe -> fe.getField() + ": " + fe.getDefaultMessage())
             .collect(Collectors.joining(", "));
-        return ResponseEntity.badRequest().body(Map.of(
-            "timestamp", Instant.now().toString(),
-            "error", "Input non valido: " + details
-        ));
+        return ResponseEntity.badRequest().body(ApiError.of("Input non valido: " + details));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> handleMalformedBody() {
+        return ResponseEntity.badRequest().body(ApiError.forStatus(400));
     }
 }
