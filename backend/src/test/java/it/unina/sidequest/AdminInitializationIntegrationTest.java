@@ -20,7 +20,13 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+    "spring.sql.init.mode=always",
+    "spring.sql.init.schema-locations=classpath:admin-bootstrap-schema.sql",
+    "spring.jpa.properties.hibernate.default_schema=admin_bootstrap_test",
+    "spring.jpa.hibernate.ddl-auto=create-drop",
+    "spring.jpa.defer-datasource-initialization=false"
+})
 @Import(TestcontainersConfiguration.class)
 class AdminInitializationIntegrationTest {
     @Autowired DataInitializer initializer;
