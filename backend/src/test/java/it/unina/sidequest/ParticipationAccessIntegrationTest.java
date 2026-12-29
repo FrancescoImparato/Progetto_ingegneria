@@ -1,6 +1,9 @@
 package it.unina.sidequest;
 
 import it.unina.sidequest.model.Mission;
+import it.unina.sidequest.model.MissionCategory;
+import it.unina.sidequest.model.MissionType;
+import it.unina.sidequest.model.Role;
 import it.unina.sidequest.model.User;
 import it.unina.sidequest.repository.MissionRepository;
 import it.unina.sidequest.repository.UserRepository;
@@ -38,23 +41,12 @@ class ParticipationAccessIntegrationTest {
     @Autowired
     private JwtService jwtService;
 
-    // Recupera un utente dal database di test
-    private User getUser(String email) {
-        return userRepository.findByEmail(email)
-            .orElseThrow(() ->
-                new IllegalStateException("Utente non trovato: " + email)
-            );
-    }
-
-    // Recupera una missione tramite il titolo
-    private Mission getMission(String title) {
-        return missionRepository.findAll()
-            .stream()
-            .filter(m -> m.getTitle().equals(title))
-            .findFirst()
-            .orElseThrow(() ->
-                new IllegalStateException("Missione non trovata: " + title)
-            );
+    private Mission publishedBy(User author) {
+        Mission mission = new Mission("Itinerario", "Esplora la piazza", MissionCategory.CULTURE,
+                MissionType.ORDINARY, null, 100, null, null, null, null, author);
+        mission.addObjective("Prima tappa", "Raggiungi la piazza", 1, false);
+        mission.publish();
+        return missionRepository.saveAndFlush(mission);
     }
 
     // Esegue la richiesta HTTP con autenticazione opzionale
@@ -87,7 +79,7 @@ class ParticipationAccessIntegrationTest {
     void anonymousUserCannotAccessParticipations()
             throws Exception {
 
-        Mission mission = getMission("Passeggiata a Castel dell'Ovo");
+        Mission mission = publishedBy(SyntheticUsers.create(userRepository, Role.USER));
 
         HttpResponse<String> response =
             getParticipations(mission.getId(), null);
@@ -104,12 +96,11 @@ class ParticipationAccessIntegrationTest {
     void unrelatedUserCannotAccessParticipations()
             throws Exception {
 
-        User mario = getUser("mario@sidequest.it");
+        User player = SyntheticUsers.create(userRepository, Role.USER);
 
-        Mission mission =
-            getMission("L'Enigma di Piazza Plebiscito");
+        Mission mission = publishedBy(SyntheticUsers.create(userRepository, Role.USER));
 
-        String token = jwtService.generateToken(mario);
+        String token = jwtService.generateToken(player);
 
         HttpResponse<String> response =
             getParticipations(mission.getId(), token);
@@ -126,12 +117,11 @@ class ParticipationAccessIntegrationTest {
     void missionAuthorCanAccessParticipations()
             throws Exception {
 
-        User mario = getUser("mario@sidequest.it");
+        User player = SyntheticUsers.create(userRepository, Role.USER);
 
-        Mission mission =
-            getMission("Passeggiata a Castel dell'Ovo");
+        Mission mission = publishedBy(player);
 
-        String token = jwtService.generateToken(mario);
+        String token = jwtService.generateToken(player);
 
         HttpResponse<String> response =
             getParticipations(mission.getId(), token);
@@ -148,10 +138,9 @@ class ParticipationAccessIntegrationTest {
     void adminCanAccessParticipations()
             throws Exception {
 
-        User admin = getUser("admin@sidequest.it");
+        User admin = SyntheticUsers.create(userRepository, Role.ADMIN);
 
-        Mission mission =
-            getMission("Passeggiata a Castel dell'Ovo");
+        Mission mission = publishedBy(SyntheticUsers.create(userRepository, Role.USER));
 
         String token = jwtService.generateToken(admin);
 
