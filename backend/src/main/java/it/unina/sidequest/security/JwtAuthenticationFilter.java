@@ -31,10 +31,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ")) {
-            String token = header.substring(7);
-            if (jwtService.isValid(token)) {
-                String email = jwtService.extractEmail(token);
-                userRepository.findByEmail(email).filter(u -> u.isActive()).ifPresent(user -> {
+            jwtService.validatedEmail(header.substring(7))
+                .flatMap(userRepository::findByEmail)
+                .filter(user -> user.isActive())
+                .ifPresent(user -> {
                     var auth = new UsernamePasswordAuthenticationToken(
                         user.getEmail(),
                         null,
@@ -42,7 +42,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     );
                     SecurityContextHolder.getContext().setAuthentication(auth);
                 });
-            }
         }
         chain.doFilter(request, response);
     }

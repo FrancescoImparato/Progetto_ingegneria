@@ -1,6 +1,10 @@
 package it.unina.sidequest.config;
 
+import it.unina.sidequest.exception.ApiError;
 import it.unina.sidequest.security.JwtAuthenticationFilter;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletResponse;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -18,6 +22,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.io.IOException;
 import java.util.List;
 
 @Configuration
@@ -27,7 +32,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain filterChain(
             HttpSecurity http,
-            JwtAuthenticationFilter jwtFilter) throws Exception {
+            JwtAuthenticationFilter jwtFilter, ObjectMapper mapper) throws Exception {
 
         return http
             .csrf(AbstractHttpConfigurer::disable)
@@ -38,17 +43,19 @@ public class SecurityConfig {
                 SessionCreationPolicy.STATELESS
             ))
 
-            // Gestione delle richieste non autenticate
             .exceptionHandling(ex -> ex
-                .authenticationEntryPoint(
-                    (request, response, exception) -> {
-                        response.setStatus(HttpStatus.UNAUTHORIZED.value());
-                        response.setHeader("WWW-Authenticate", "Bearer");
-                    }
-                )
+                .authenticationEntryPoint((request, response, exception) -> {
+                    response.setHeader("WWW-Authenticate", "Bearer");
+                    writeError(response, mapper, HttpStatus.UNAUTHORIZED);
+                })
+                .accessDeniedHandler((request, response, exception) ->
+                    writeError(response, mapper, HttpStatus.FORBIDDEN))
             )
 
             .authorizeHttpRequests(auth -> auth
+                // Solo il dispatch interno del container. Una richiesta diretta resta protetta.
+                .requestMatchers(request -> request.getDispatcherType() == DispatcherType.ERROR
+                    && "/error".equals(request.getServletPath())).permitAll()
 
                 // Endpoint pubblici di autenticazione
                 .requestMatchers(
@@ -88,6 +95,13 @@ public class SecurityConfig {
             )
 
             .build();
+    }
+
+    private static void writeError(HttpServletResponse response, ObjectMapper mapper, HttpStatus status)
+            throws IOException {
+        response.setStatus(status.value());
+        response.setContentType("application/json");
+        mapper.writeValue(response.getOutputStream(), ApiError.forStatus(status.value()));
     }
 
     @Bean
