@@ -49,7 +49,7 @@ services:
       - clean
       - test
       - -DforkCount=1
-      - -DreuseForks=false
+      - -DreuseForks=true
       - -DfailIfNoTests=true
 
 volumes:
