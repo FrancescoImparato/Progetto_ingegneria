@@ -104,12 +104,10 @@ public class Participation {
         this.completedAt = now;
     }
 
-    public void overrideOutcomeAfterAppeal(boolean accepted, Instant now) {
-        if (accepted) {
-            this.status = ParticipationStatus.COMPLETED;
-            this.scoreAwarded = this.mission.getPoints();
-            this.completedAt = now;
-        }
+    public void completeAfterAppeal(boolean awardPoints, Instant now) {
+        this.status = ParticipationStatus.COMPLETED;
+        this.scoreAwarded = awardPoints ? this.mission.getPoints() : 0;
+        this.completedAt = now;
     }
 
     public Long getId() { return id; }

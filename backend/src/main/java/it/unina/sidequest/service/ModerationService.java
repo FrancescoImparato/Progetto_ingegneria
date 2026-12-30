@@ -25,6 +25,7 @@ public class ModerationService {
     private final ParticipationRepository participationRepository;
     private final UserRepository userRepository;
     private final NotificationService notificationService;
+    private final ParticipationService participationService;
 
     public ModerationService(
         ReportRepository reportRepository,
@@ -33,7 +34,8 @@ public class ModerationService {
         MissionRepository missionRepository,
         ParticipationRepository participationRepository,
         UserRepository userRepository,
-        NotificationService notificationService
+        NotificationService notificationService,
+        ParticipationService participationService
     ) {
         this.reportRepository = reportRepository;
         this.appealRepository = appealRepository;
@@ -42,6 +44,7 @@ public class ModerationService {
         this.participationRepository = participationRepository;
         this.userRepository = userRepository;
         this.notificationService = notificationService;
+        this.participationService = participationService;
     }
 
     // --- R13: Segnalazioni ---
@@ -92,10 +95,10 @@ public class ModerationService {
     @Transactional
     public ReportResponse decideReport(String adminEmail, Long reportId, DecideReportRequest req) {
         User admin = findUser(adminEmail);
-        Report report = reportRepository.findById(reportId)
+        Report report = reportRepository.findForUpdateById(reportId)
             .orElseThrow(() -> new BusinessException("Segnalazione non trovata", HttpStatus.NOT_FOUND));
 
-        Mission mission = report.getMission();
+        Mission mission = lockMission(report);
         if (mission.getStatus() == MissionStatus.DRAFT && req.action() != ModerationAction.DISMISS) {
             throw new BusinessException("Una bozza non può essere sanzionata", HttpStatus.CONFLICT);
         }
@@ -147,26 +150,25 @@ public class ModerationService {
     public AppealResponse createAppeal(String userEmail, CreateAppealRequest req) {
         User requester = findUser(userEmail);
 
-        if (appealRepository.existsByTargetTypeAndTargetId(req.targetType(), req.targetId())) {
-            throw new BusinessException("Esiste già una richiesta di riesame per questo elemento", HttpStatus.CONFLICT);
-        }
-
+        // Il bersaglio esiste anche prima del primo ricorso. Controlla prima la titolarità.
         if (req.targetType() == AppealTargetType.MODERATION_REPORT) {
-            Report report = reportRepository.findById(req.targetId())
+            Report report = reportRepository.findForUpdateById(req.targetId())
                 .orElseThrow(() -> new BusinessException("Segnalazione non trovata", HttpStatus.NOT_FOUND));
             if (!report.getMission().isOwnedBy(requester)) {
                 throw new BusinessException("Solo l'autore della missione può contestare la moderazione", HttpStatus.FORBIDDEN);
             }
+            checkNoAppeal(req);
             if (report.getStatus() != ReportStatus.ACTION_TAKEN) {
                 throw new BusinessException("Puoi chiedere il riesame solo per sanzioni effettive", HttpStatus.BAD_REQUEST);
             }
         } else {
-            Participation p = participationRepository.findById(req.targetId())
+            Participation p = participationRepository.findForUpdateById(req.targetId())
                 .orElseThrow(() -> new BusinessException("Partecipazione non trovata", HttpStatus.NOT_FOUND));
             if (!p.getUser().getId().equals(requester.getId())) {
                 throw new BusinessException("Solo il partecipante coinvolto può contestare l'esito", HttpStatus.FORBIDDEN);
             }
-            if (p.getStatus() != ParticipationStatus.FAILED && p.getStatus() != ParticipationStatus.EXPIRED) {
+            checkNoAppeal(req);
+            if (!isNegativeOutcome(p)) {
                 throw new BusinessException("Puoi contestare solo un esito negativo o scaduto", HttpStatus.BAD_REQUEST);
             }
         }
@@ -193,9 +195,13 @@ public class ModerationService {
     @Transactional
     public AppealResponse decideAppeal(String adminEmail, Long appealId, DecideAppealRequest req) {
         User admin = findUser(adminEmail);
-        Appeal appeal = appealRepository.findById(appealId)
+        Appeal appeal = appealRepository.findForUpdateById(appealId)
             .orElseThrow(() -> new BusinessException("Richiesta di riesame non trovata", HttpStatus.NOT_FOUND));
 
+        boolean correctOutcome = req.accepted() && appeal.getTargetType() == AppealTargetType.PARTICIPATION_OUTCOME;
+        List<Participation> attempts = correctOutcome && appeal.getStatus() == AppealStatus.PENDING
+                ? lockAttempts(appeal) : List.of();
+        // L'attesa dei lock può aver superato il termine del nuovo tentativo.
         Instant now = Instant.now();
         try {
             appeal.decide(admin, req.accepted(), req.decisionNote(), now);
@@ -203,23 +209,23 @@ public class ModerationService {
             throw new BusinessException(ex.getMessage(), HttpStatus.CONFLICT);
         }
 
-        if (req.accepted()) {
-            if (appeal.getTargetType() == AppealTargetType.MODERATION_REPORT) {
-                Report report = reportRepository.findById(appeal.getTargetId())
-                    .orElseThrow(() -> new BusinessException("Segnalazione collegata non trovata", HttpStatus.NOT_FOUND));
-                applyActiveSanctions(report.getMission());
-            } else {
-                Participation p = participationRepository.findForUpdateById(appeal.getTargetId())
-                    .orElseThrow(() -> new BusinessException("Partecipazione collegata non trovata", HttpStatus.NOT_FOUND));
-                p.overrideOutcomeAfterAppeal(true, now);
+        String verdict = req.accepted() ? "ACCOLTA" : "RESPINTA";
+        if (correctOutcome) {
+            boolean alreadyRewarded = restoreOutcome(appeal, attempts, now);
+            if (alreadyRewarded) {
+                verdict += " con rettifica senza nuovo accredito. I punti sono già stati assegnati a un altro tentativo";
             }
+        } else if (req.accepted()) {
+            Report report = reportRepository.findForUpdateById(appeal.getTargetId())
+                .orElseThrow(() -> new BusinessException("Segnalazione collegata non trovata", HttpStatus.NOT_FOUND));
+            applyActiveSanctions(lockMission(report));
         }
 
         notificationService.notify(
             appeal.getRequester(),
             NotificationType.APPEAL_DECIDED,
             "La tua richiesta di riesame #" + appeal.getId() + " è stata "
-                + (req.accepted() ? "ACCOLTA" : "RESPINTA") + ": " + notificationSummary(appeal.getDecisionNote()),
+                + verdict + ": " + notificationSummary(appeal.getDecisionNote()),
             appeal.getId()
         );
 
@@ -239,6 +245,56 @@ public class ModerationService {
     public List<ModerationLogResponse> getAuditLogs() {
         return logRepository.findAllByOrderByCreatedAtDesc()
             .stream().map(ModerationLogResponse::from).toList();
+    }
+
+    private void checkNoAppeal(CreateAppealRequest req) {
+        if (appealRepository.existsByTargetTypeAndTargetId(req.targetType(), req.targetId())) {
+            throw new BusinessException("Esiste già una richiesta di riesame per questo elemento", HttpStatus.CONFLICT);
+        }
+    }
+
+    private boolean isNegativeOutcome(Participation attempt) {
+        return attempt.getStatus() == ParticipationStatus.FAILED || attempt.getStatus() == ParticipationStatus.EXPIRED;
+    }
+
+    private Mission lockMission(Report report) {
+        return reportRepository.lockMission(report.getMission().getId())
+            .orElseThrow(() -> new BusinessException("Missione non trovata", HttpStatus.NOT_FOUND));
+    }
+
+    private List<Participation> lockAttempts(Appeal appeal) {
+        // Stesso lock di acceptMission, anche quando si decidono ricorsi distinti.
+        User player = participationRepository.lockParticipant(appeal.getRequester().getEmail())
+            .orElseThrow(() -> new BusinessException("Utente non trovato", HttpStatus.NOT_FOUND));
+        return participationRepository.lockAttemptsForAppeal(player.getId(), appeal.getTargetId());
+    }
+
+    // Restituisce true se il premio appartiene già a un altro tentativo della stessa coppia.
+    private boolean restoreOutcome(Appeal appeal, List<Participation> attempts, Instant now) {
+        Participation target = attempts.stream()
+            .filter(p -> appeal.getTargetId().equals(p.getId()))
+            .findFirst()
+            .orElseThrow(() -> new BusinessException("Partecipazione collegata non trovata", HttpStatus.NOT_FOUND));
+        if (!isNegativeOutcome(target)) {
+            throw new BusinessException("Esito non più rettificabile", HttpStatus.CONFLICT);
+        }
+
+        boolean alreadyRewarded = false;
+        for (Participation attempt : attempts) {
+            if (attempt == target) {
+                continue;
+            }
+            participationService.expireAndNotify(attempt, now);
+            if (attempt.getStatus() == ParticipationStatus.IN_PROGRESS
+                    || attempt.getStatus() == ParticipationStatus.PENDING_VERIFICATION) {
+                throw new BusinessException("Esiste un altro tentativo in corso o in verifica", HttpStatus.CONFLICT);
+            }
+            if (attempt.getScoreAwarded() > 0) {
+                alreadyRewarded = true;
+            }
+        }
+        target.completeAfterAppeal(!alreadyRewarded, now);
+        return alreadyRewarded;
     }
 
     // Titolo fino a 150 unità UTF-16, estratto fino a 240 e spazio per il testo fisso (limite 500).
