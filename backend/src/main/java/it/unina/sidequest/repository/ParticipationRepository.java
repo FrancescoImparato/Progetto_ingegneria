@@ -25,6 +25,23 @@ public interface ParticipationRepository extends JpaRepository<Participation, Lo
 
     boolean existsByMissionId(Long missionId);
 
+    // Stesso ordine degli elenchi. Il tentativo contestato e i successivi vanno letti sotto lock.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        select p from Participation p
+        where p.user.id = :userId
+          and p.mission.id = (select t.mission.id from Participation t where t.id = :targetId)
+        order by p.acceptedAt desc, p.id desc
+        """)
+    List<Participation> lockAttemptsForAppeal(@Param("userId") Long userId, @Param("targetId") Long targetId);
+
+    // Per una nuova adesione anche un tentativo completato rimane bloccante.
+    default boolean hasActiveOrCompletedAttempt(Long userId, Long missionId) {
+        return existsByUserIdAndMissionIdAndStatusIn(userId, missionId,
+                List.of(ParticipationStatus.IN_PROGRESS, ParticipationStatus.PENDING_VERIFICATION,
+                        ParticipationStatus.COMPLETED));
+    }
+
     boolean existsByUserIdAndMissionIdAndStatusIn(
         Long userId, Long missionId, Collection<ParticipationStatus> statuses
     );

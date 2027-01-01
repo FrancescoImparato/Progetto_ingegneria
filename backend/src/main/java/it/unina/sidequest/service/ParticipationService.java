@@ -43,12 +43,7 @@ public class ParticipationService {
             throw new BusinessException("Non puoi accettare una missione creata da te", HttpStatus.BAD_REQUEST);
         }
 
-        boolean alreadyActiveOrDone = participationRepository.existsByUserIdAndMissionIdAndStatusIn(
-            user.getId(),
-            missionId,
-            List.of(ParticipationStatus.IN_PROGRESS, ParticipationStatus.PENDING_VERIFICATION, ParticipationStatus.COMPLETED)
-        );
-        if (alreadyActiveOrDone) {
+        if (participationRepository.hasActiveOrCompletedAttempt(user.getId(), missionId)) {
             throw new BusinessException("Hai già questa missione in corso o completata", HttpStatus.CONFLICT);
         }
 
@@ -212,7 +207,7 @@ public class ParticipationService {
     }
 
     // La partecipazione è già bloccata. Stato e avviso sono salvati nella stessa transazione.
-    private boolean expireAndNotify(Participation participation, Instant now) {
+    boolean expireAndNotify(Participation participation, Instant now) {
         if (!participation.refreshExpirationIfNeeded(now)) {
             return false;
         }
