@@ -37,6 +37,10 @@ services:
 
     environment:
       SPRING_PROFILES_ACTIVE: docker-test
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://db-test:5432/sidequest_test"
+      SPRING_DATASOURCE_USERNAME: test_user
+      SPRING_DATASOURCE_PASSWORD: test_password
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
 
     volumes:
       - ./backend/pom.xml:/app/pom.xml:ro
