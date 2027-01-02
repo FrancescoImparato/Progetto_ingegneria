@@ -4,7 +4,7 @@ import {
   Marker,
   Popup
 } from 'react-leaflet';
-
+import '../styles/maps.css';
 import { Link } from 'react-router-dom';
 
 import {
@@ -38,11 +38,7 @@ export default function MissionMap({ missions }) {
         key={center.join()}
         center={center}
         zoom={13}
-        style={{
-          height: '380px',
-          width: '100%',
-          borderRadius: '8px'
-        }}
+        className="mission-map mission-map-explore"
       >
 
         <TileLayer

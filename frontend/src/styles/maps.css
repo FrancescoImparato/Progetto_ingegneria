@@ -1,0 +1,19 @@
+/* ==========================================
+   SideQuest - Mappe geografiche
+   ========================================== */
+
+/* Proprietà comuni delle mappe */
+.mission-map {
+    width: 100%;
+    border-radius: 8px;
+}
+
+/* Mappa di esplorazione delle missioni */
+.mission-map-explore {
+    height: 380px;
+}
+
+/* Mappa di creazione e modifica missione */
+.mission-map-picker {
+    height: 250px;
+}

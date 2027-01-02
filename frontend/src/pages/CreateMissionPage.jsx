@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import api from '../api/Client';
+import '../styles/maps.css';
 
 import {
   coordinatesForRequest,
@@ -238,11 +239,7 @@ function MissionForm({ id }) {
         <MapContainer
           center={invalid || !position ? INITIAL_CENTER : position}
           zoom={13}
-          style={{
-            height: '250px',
-            width: '100%',
-            borderRadius: '8px'
-          }}
+          className="mission-map mission-map-picker"
         >
           <TileLayer
             attribution='&copy; OpenStreetMap contributors'
