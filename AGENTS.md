@@ -30,7 +30,7 @@ Nella tabella, J indica `backend/src/main/java/it/unina/sidequest/` e T indica `
 | Francesco | Docker, ambiente, installazione, README e qualità SonarQube | compose.yaml, compose.dev.yaml, compose.test.yaml, backend/Dockerfile, frontend/Dockerfile, scripts/setup-env.ps1, install.bat, start.bat, stop.bat, dev.bat, test.bat. README e report da predisporre se assenti |
 | Entrambi | Schema, persistenza ed entità comuni | J/model/User.java, J/model/Mission.java, J/model/Objective.java, J/config/DataInitializer.java, backend/src/main/resources/application.properties |
 | Entrambi | Sicurezza, JWT, contratti REST e DTO condivisi | J/config/SecurityConfig.java, J/security/JwtService.java, J/security/JwtAuthenticationFilter.java, J/dto/, J/controller/ per le firme pubbliche |
-| Entrambi | Dipendenze comuni, configurazione generale, collaborazione | backend/pom.xml, frontend/package.json, frontend/package-lock.json, backend/src/main/resources/application-docker.properties, T/TestcontainersConfiguration.java, AGENTS.md, CONTRIBUTING.md |
+| Entrambi | Dipendenze comuni, configurazione generale, collaborazione | backend/pom.xml, frontend/package.json, frontend/package-lock.json, T/TestcontainersConfiguration.java, AGENTS.md, CONTRIBUTING.md |
 
 La responsabilità funzionale comprende i test pertinenti anche se aggiunti in futuro. Cambi di schema o contratto richiedono coordinamento anche dentro un file assegnato. Esempio: Samuel cura le regole di avanzamento, Francesco la schermata e il form di creazione, entrambi concordano i campi di Objective e l'eventuale DTO. Una modifica alla pagina React di moderazione spetta a Francesco.
 
